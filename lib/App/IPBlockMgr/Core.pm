@@ -1,0 +1,705 @@
+#!/usr/bin/perl
+#################################################################
+#################################################################
+
+use strict;
+
+
+#################################################################
+#################################################################
+##
+## class for process
+##
+#################################################################
+#################################################################
+
+package App::IPBlockMgr::Core;
+
+$App::IPBlockMgr::Core::VERSION = '1.0';
+
+use Getopt::Object;
+use base qw(Getopt::Object);
+
+use App::IPBlockMgr::Util::IP;
+use App::IPBlockMgr::Apply;
+use App::IPBlockMgr::Apply::IPSet;
+
+use App::IPBlockMgr::ASN;
+
+use Pod::Usage;
+
+use DBI;
+
+use File::Watch;
+
+use Data::Dumper;
+$Data::Dumper::Indent = 1;
+$Data::Dumper::Sortkeys = 1;
+
+#################################################################
+#################################################################
+
+sub
+new
+{
+    my $protoverse = shift;
+    my $class      = ref($protoverse) || $protoverse;
+
+    my $self = $class->SUPER::new(
+
+            'help|?'            => 0,
+            'man'               => 0,
+            'verbose|v'         => 0,
+            'debug'             => 0,
+            'version'           => 0,
+
+            #'database=s'        => '/etc/iptables-extras/ipblock.db',
+            'database=s'        => '/var/lib/ipblockmgr/ipblock.db',
+            'init|initalise'    => 0,
+
+            # All use requires a sub-command
+            'command|cmd|c=s'   => undef,
+
+            # For commands that could support a file
+            'file|f=s'          => undef,
+
+            'format=s'          => 'ipset',
+
+            'force'             => 0,
+
+            # For commands that add/del
+            # should result be applied immediately
+            'apply'             => 0,
+
+            # commands that deal with block/unblock
+            # should check this for mode
+            'unblock'           => 0,
+
+            # To define entries in a db queue entity
+            'queue=s'           => undef,
+            'queue_4=s'         => undef,
+            'queue_6=s'         => undef,
+            'comment=s'         => '',
+
+            # asn is verified as  /^(as)?\d+$/
+            # and stored as digit only
+            'asn=s'     => undef,
+
+        );
+    $self->AddValues( {
+        'dbh'           => undef,
+
+        'ASHandler'     => App::IPBlockMgr::ASN->new( 'main' => $self ),
+
+        '_cmds'         => {},
+
+        } );
+
+    $self->add_command_handlers( $self, {
+
+            'list'      => 'q_list',
+
+            'addqueue'  => 'addqueue',
+            'newqueue'  => 'addqueue',
+
+            'bulkload'  => 'bulkload',
+
+            'apply'     => 'apply_queues',
+
+            } );
+
+    $self->ASHandler( App::IPBlockMgr::ASN->new( 'main' => $self ) );
+
+    return $self;
+}
+
+
+sub
+add_command_handlers
+{
+    my $self = shift;
+    my $handler = shift;
+
+    my $cmd = shift;
+
+    foreach my $k( keys %$cmd )
+    {
+        $self->_cmds->{$k} = {
+                'handler'   => $handler,
+                'method'    => $cmd->{$k},
+                'command'   => $k,
+            };
+    }
+}
+
+
+sub
+run
+{
+    my $self = shift;
+
+    my ($cmd,$method);
+
+    $self->command( 'list' )
+        if ! $self->command;
+
+    die 'Unknown command '.$self->command
+        if ! exists $self->_cmds->{$self->command};
+
+    # Now initialise stuff
+    $self->_open_db() || die "Unable to open DB";
+
+    # and on with the meat
+    $cmd = $self->commands->{$self->command};
+    $method = $cmd->{'method'};
+    $cmd->{'handler'}->$method( @ARGV );
+
+    return;
+}
+
+
+#################################################################
+#################################################################
+
+sub
+__ip_is_private
+{
+    my $ip = shift;
+    return (   $ip =~ m/^10\./
+            or $ip =~ m/^172\.(1[6789]|2[0-9]|3[01])\./
+            or $ip =~ m/^192\.168/
+            or $ip =~ m/^169\.254/
+            or $ip =~ m/^127\./
+            or $ip =~ m/^::/
+            or $ip =~ m/^fe[0-9a-f]0::/
+            or $ip =~ m/^ff[0-9a-f][0-9a-f]::/
+           );
+}
+
+sub
+__pure_ip_family
+{
+    my $ip = shift;
+
+    my $l = ref($ip) ? $ip : App::IPBlockMgr::Util::IP->new( $ip );
+
+    #print Dumper($l);
+
+    return ( $l->ip, $l->broadcast, $l->family );
+}
+
+sub
+_db_warn
+{
+    my $self = shift;
+    print STDERR "DB: ", $self->dbh->errstr
+        if $self->dbh->errstr;
+}
+
+
+sub
+_find_ip
+{
+    my $self = shift;
+    my $ip = shift;
+    my $queue = shift;
+
+    my ($pure, $family);
+
+    ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+    my $rv = $self->dbh->selectrow_hashref( "select from ipentries where queue = ? and ip_addr = ?", undef,
+                $queue, $pure );
+
+    return $rv;
+}
+
+sub
+_fetch_pure_ip_queue
+{
+    my $self = shift;
+    my $pure_ip = shift;
+    my $queue = shift;
+
+    my $rv = $self->dbh->selectrow_hashref( "select * from ip_entries where queue = ? and ip_addr = ?",
+                    undef, $queue, $pure_ip );
+
+    return $rv;
+}
+
+sub
+_fetch_ip_queue
+{
+    my $self = shift;
+    my $ip = shift;
+    my $queue = shift;
+
+    my ($pure, $family);
+
+    ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+    return $self->_fetch_pure_ip_queue( $pure, $queue );
+}
+
+sub
+_flush_all_ip_for_queue
+{
+    my $self = shift;
+    my $queue = shift;
+
+    $self->dbh->do( "delete from ip_entries where queue = ?", $queue );
+
+    return 1;
+}
+
+
+sub
+_del_ip
+{
+    my $self = shift;
+    my $ip = shift;
+    my $queue = shift;
+
+    $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", $queue, $ip );
+
+    return;
+}
+
+sub
+_add_ip
+{
+    my $self = shift;
+    my $ip = shift;
+    my $queue = shift;
+    my $comment = shift || '';
+    my $src = shift || '';
+
+    my ($pure, $family);
+
+    ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+    $self->dbh->do( "insert into ip_entries( queue, ip_addr, ip_orig, ip_family, ip_src, ip_comment)
+                    values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
+                $queue, $pure, $ip, $family, $src, $comment );
+
+    print STDERR "Unable to insert ip_entries( $queue, $pure ) ". $self->dbh->errstr. "\n"
+        if $self->dbh->errstr;
+
+    return $self->_fetch_pure_ip_queue( $pure, $queue );
+}
+
+sub
+_fetch_queue
+{
+    my $self = shift;
+    my $nm = shift;
+    my $rv = $self->dbh->selectrow_hashref( "select * from queues where queue = ?",
+                                              { Slice => {} }, $nm
+                                          );
+    # Add stats ?
+    if (@_)
+    {
+        my ($row);
+        $row = $self->dbh->selectrow_hashref( "select count(*) from ip_entries where queue = ? and family='4'",
+                                              { Slice => {} }, $nm );
+        $rv->{'count_v4'} = $row->{'count'};
+        $row = $self->dbh->selectrow_hashref( "select count(*) from ip_entries where queue = ? and family='6'",
+                                              { Slice => {} }, $nm );
+        $rv->{'count_v6'} = $row->{'count'};
+    }
+    return $rv;
+}
+
+sub
+_fetch_all_queues
+{
+    my $self = shift;
+    my $rv = $self->dbh->selectall_arrayref( "SELECT * from queues order by queue", { Slice => {} } );
+    return $rv;
+}
+
+sub
+_ensure_queue
+{
+    my $self = shift;
+    my $queue = shift;
+    my $comment = shift;
+    my $queue_v4 = shift || $queue.'_4';
+    my $queue_v6 = shift || $queue.'_6';
+
+    # cannot use returning clause as primary system only has v3.34 (needs to be v.3.35.0)
+    #my $rv = $self->dbh->selectrow_hashref( "insert into queues(queue, comment, queue_v4, queue_v6) values(?,?,?,?)
+    #                on conflict (queue) do nothing returning *", undef,
+    #            $queue, $comment, $queue_v4, $queue_v6 );
+
+    $self->dbh->do( "insert into queues(queue, comment, queue_v4, queue_v6) values(?,?,?,?)
+                    on conflict (queue) do nothing", undef,
+                $queue, $comment, $queue_v4, $queue_v6 );
+    print STDERR $self->dbh->errstr, "\n"
+        if $self->dbh->errstr;
+
+    my $rv = $self->_fetch_queue( $queue );
+
+    return $rv;
+
+}
+
+sub
+_open_db
+{
+    my $self = shift;
+
+    my $dbh;
+
+    if ( ! $self->dbh )
+    {
+        die "Database does not exist and --init not specified"
+            if ! -f $self->database && ! $self->init;
+
+        $dbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
+                                '', '',
+                                { RaiseError => 0, PrintError => 0, AutoCommit => 1 },
+                                );
+        if ($dbh)
+        {
+            $dbh->do( 'create table if not exists ip_entries(
+                queue text not null,
+                ip_addr text not null,
+                ip_orig text,
+                ip_family text,
+                ip_src text,
+                ip_comment text
+                );' );
+            $dbh->do( 'create unique index if not exists queue_ip_idx on ip_entries( queue, ip_addr );' );
+            $dbh->do( 'create index if not exists queue_src_idx on ip_entries( queue, src );' );
+
+            # we use the internal flag to indicate ASN controlled queues
+            $dbh->do( 'create table if not exists queues(
+                queue text not null unique,
+                internal integer default 0,
+                comment text,
+                queue_v4 text,
+                queue_v6 text
+                );' );
+            $dbh->do( 'create unique index if not exists queue_idx on queues( queue );' );
+
+
+            ## AS related
+            $self->ASHandler->ensure_db( $dbh );
+
+        }
+        $self->set( 'dbh', $dbh );
+    }
+    return $dbh;
+}
+
+sub
+_bulkload_line
+{
+    my $self = shift;
+    my $line = shift;
+
+    my (@b,$ip,$l,$comment);
+
+    @b = split /\s+/, $line;
+
+    # ipset save
+    return if $b[0] eq 'create';
+
+    # ipset save
+    if ( $b[0] eq 'add' )
+    {
+        # queuename followed by IP
+        # $b[2] = IP.
+        shift @b;
+        shift @b;
+    }
+    else
+    {
+        # assume ipt which is basically the same verb & queue 
+    }
+
+    if ( ! ( $l = App::IPBlockMgr::Util::IP->new( $b[0] ) ) )
+    {
+        print STDERR "Ignoring <$b[0]> ". $App::IPBlockMgr::Util::IP::Error. "\n";
+        return;
+    }
+    shift @b;
+    if ( $b[0] eq 'comment' )
+    {
+        # comment present, ought to cut from original line but pah!
+        shift @b;
+        $comment = join( ' ', @b );
+    }
+    else
+    {
+        $comment = '';
+    }
+
+    # Should now have everything
+    $self->_add_ip( $l, $self->queue, $comment, '' );
+}
+
+sub
+_bulkload_from_fh
+{
+    my $self = shift;
+    my $fh = shift;
+
+    my($fname,$line);
+
+    while( defined( $line = $fh->getline ) )
+    {
+        chomp($line);
+
+        # remove comments/empties
+        next if substr($line,0,1) eq '#';
+        next if ! length($line);
+
+        $self->_bulkload_line( $line );
+    };
+    return;
+}
+
+sub
+_bulkload_files
+{
+    my $self = shift;
+    my($fname,$fh,$fmt,$line);
+    foreach $fname( @_ )
+    {
+        if ( $fname eq '-' )
+        {
+            # stdin load
+            $self->_bulkload_from_fh( \*STDIN );
+        }
+        else
+        {
+            die "File does not exist"
+                if ! -f $fname;
+
+            $fh = IO::File->new( $fname, 'r' );
+
+            die "Unable to open file $fname"
+                if ! $fh;
+
+            $self->_bulkload_from_fh( $fh );
+
+            $fh->close;
+        }
+    }
+}
+
+sub
+_apply_queue_family
+{
+    my $self = shift;
+    my $queue = shift;
+    my $family = shift;
+    my $applyto = shift;
+
+    my ( $sth, $rv, $cnt, $offset, $rows );
+
+    $sth = $self->dbh->prepare_cached( "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr" );
+    $self->_db_warn;
+
+    $rv = $sth->execute( $queue->{'queue'}, $family );
+    $self->_db_warn;
+
+    $rows = [];
+
+    while( my $row = ( shift(@$rows) || # get row from cache, or reload cache:
+                         shift(@{$rows=$sth->fetchall_arrayref({},1000)||[]}) )
+        )
+    {
+        $applyto->apply( $row->{'ip_orig'} );
+    }
+    $sth->finish;
+
+    return;
+}
+
+sub
+_apply_these_queues
+{
+    my $self = shift;
+
+    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply );
+
+    foreach $nm( @_ )
+    {
+        $queue = $self->_fetch_queue( $nm, 1 );
+
+        if ( ! $queue || ! $queue->{'queue'} )
+        {
+            print STDERR "Unknown queue - $nm\n";
+            next;
+        }
+
+        ## TODO: how to work with shared queues (nft) ??
+
+        $apply = App::IPBlockMgr::Apply::IPSet->new(
+                        'name' => $queue->{'queue_v4'},
+                        'family' => '4',
+                        'maxsize' => $queue->{'count_v4'},
+                        );
+	#print STDERR Dumper( $apply );
+	$apply->start_new_set;
+        $self->_apply_queue_family( $queue, '4', $apply );
+        $apply->finish_new_set;
+
+
+        $apply = App::IPBlockMgr::Apply::IPSet->new(
+                        'name' => $queue->{'queue_v6'},
+                        'family' => '6',
+                        'maxsize' => $queue->{'count_v6'},
+                        );
+	#print STDERR Dumper( $apply );
+	$apply->start_new_set;
+        $self->_apply_queue_family( $queue, '6', $apply );
+        $apply->finish_new_set;
+
+    }
+}
+
+sub
+livefeed
+{
+    my $self = shift;
+    my $nm = shift;
+    my $queue = $self->_fetch_queue( $nm, 1 );
+}
+
+
+#################################################################
+#################################################################
+
+sub
+q_list
+{
+    my $self = shift;
+    # if params, list contents ??
+
+    my $rv = $self->dbh->selectall_arrayref(
+          "SELECT * from queues order by queue",
+          { Slice => {} }, undef
+      );
+
+    foreach (@$rv)
+    {
+        print "Queue: ", $_->{'queue'}, " - ", $_->{'comment'}, "\n";
+    }
+    return 0;
+}
+
+sub
+addqueue
+{
+    my $self = shift;
+
+    die 'No queue name supplied'
+        if ! $self->queue;
+
+    my $rv = $self->_ensure_queue( $self->queue, $self->comment, $self->queue_4, $self->queue_6 );
+
+    print Dumper( $rv );
+
+    return 0;
+}
+
+sub
+bulkload
+{
+    my $self = shift;
+
+    die 'No queue name supplied'
+        if ! $self->queue;
+
+    my $rv = $self->_fetch_queue( $self->queue );
+    die "Unknown queue - $self->queue"
+        if ! $rv->{'queue'};
+
+    die "format must be ipset or ipt"
+        if $self->format ne 'ipset' && $self->format ne 'ipt';
+
+    $self->_bulkload_files( @_ );
+
+    return 0;
+}
+
+sub
+apply_queues
+{
+    my $self = shift;
+
+    my %applied;
+
+    if ( $self->queue )
+    {
+        if ( $self->queue eq 'ALL' )
+        {
+            my $queues = $self->_fetch_all_queues;
+            $self->_apply_these_queues( map { $applied{$_->{'queue'}} = 1; $_->{'queue'}; } @$queues );
+        }
+        else
+        {
+            $self->_apply_these_queues( $self->queue );
+            $applied{$self->queue} = 1;
+        }
+    }
+    foreach(@_)
+    {
+        # silently skip if already handled
+        next if exists $applied{$_};
+        $self->_apply_these_queues( $_ );
+        $applied{$_} = 1;
+    }
+
+    return 0;
+}
+
+sub
+asnload
+{
+    my $self = shift;
+}
+
+#################################################################
+#################################################################
+
+1;
+
+#################################################################
+#################################################################
+
+__END__
+
+=head1 NAME
+
+B<ipblockmgr> - manage ip blocking
+
+=head1 SYNOPSIS
+
+ipblockmgr [options] --command cmd [parameters]
+
+
+=head1 OPTIONS
+
+=over 8
+
+=back
+
+=head1 VERSION
+
+version 2.0
+
+
+=cut
+
+#################################################################
+#################################################################
+
+
+#################################################################
+## vi: sw=4 et
+#################################################################
