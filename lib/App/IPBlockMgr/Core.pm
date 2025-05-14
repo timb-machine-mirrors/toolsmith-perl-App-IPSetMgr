@@ -89,7 +89,7 @@ new
     $self->AddValues( {
         'dbh'           => undef,
 
-        'ASHandler'     => App::IPBlockMgr::ASN->new( 'main' => $self ),
+        'ASHandler'     => undef,
 
         '_cmds'         => {},
 
@@ -543,8 +543,8 @@ _apply_these_queues
                         'family' => '4',
                         'maxsize' => $queue->{'count_v4'},
                         );
-	#print STDERR Dumper( $apply );
-	$apply->start_new_set;
+        #print STDERR Dumper( $apply );
+        $apply->start_new_set;
         $self->_apply_queue_family( $queue, '4', $apply );
         $apply->finish_new_set;
 
@@ -554,8 +554,8 @@ _apply_these_queues
                         'family' => '6',
                         'maxsize' => $queue->{'count_v6'},
                         );
-	#print STDERR Dumper( $apply );
-	$apply->start_new_set;
+        #print STDERR Dumper( $apply );
+        $apply->start_new_set;
         $self->_apply_queue_family( $queue, '6', $apply );
         $apply->finish_new_set;
 

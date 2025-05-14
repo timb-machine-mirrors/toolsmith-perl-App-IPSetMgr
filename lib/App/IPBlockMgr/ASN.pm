@@ -200,23 +200,25 @@ _blocks_for_asn
 }
 
 sub
+_select_all_asn_not_updated
+{
+    my $self = shift;
+    my $retiring = shift;
+
+    # after loading a batch we need to deal with all dead asn
+    my $rv = $self->dbh->selectall_hashref( 'select * from asn_info where batch != ?',
+                                            'asn', undef, $retiring );
+
+    return $rv;
+}
+
+sub
 select_all_asn
 {
     my $self = shift;
-    my $retiring = shift || 0;
 
-    my ($rv);
+    my $rv = $self->dbh->selectall_hashref( 'select * from asn_info', 'asn' );
 
-    if ($retiring)
-    {
-        # after loading a batch we need to deal with all dead asn
-        $rv = $self->dbh->selectall_hashref( 'select * from asn_info where batch != ?',
-                                            'asn', undef, $retiring );
-    }
-    else
-    {
-        $rv = $self->dbh->selectall_hashref( 'select * from asn_info', 'asn' );
-    }
     return $rv;
 }
 
@@ -297,7 +299,9 @@ generate_all_asn_block_queue
         foreach $block( @$blocks )
         {
             $queue = $block->{'queue'};
+
             # to ensure we don't wipe out previous work
+            # flush each queue the first block we meet
             $flushed->{$queue} = $self->main->_flush_all_ip_for_queue( $queue )
                 if ! exists $flushed->{$queue};
 
@@ -449,7 +453,7 @@ asnload
         # ensure we know about this asn this load
         $self->know_asn( $allasn, $bid, $asn, $cc, $desc, '' );
 
-        $row = $self->upsert_asn_range( $self->dbh, $bid, $asn, $cc, $desc, '' )
+        $row = $self->upsert_asn_range( $bid, $lopwer, $upper, $asn );
 
     }
     $fh->close;
@@ -458,7 +462,7 @@ asnload
     #
     # * If an AS has gone, all blocks for that AS must go
     #
-    $retired = $self->select_all_asn( $bid ); # select all that are not this
+    $retired = $self->_select_all_asn_not_updated( $bid );
     foreach $asn( keys %$retired )
     {
         $self->_remove_asn( $asn );
