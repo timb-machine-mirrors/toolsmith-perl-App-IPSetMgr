@@ -9,10 +9,10 @@ use strict;
 ##
 ## IPSet version of Apply
 
-package App::IPBlockMgr::Apply::IPSet;
+package App::IPSetMgr::Apply::IPSet;
 
-use App::IPBlockMgr::Apply;
-use base qw(App::IPBlockMgr::Apply);
+use App::IPSetMgr::Apply;
+use base qw(App::IPSetMgr::Apply);
 
 sub
 new
@@ -248,11 +248,11 @@ __END__
 
 =head1 NAME
 
-B<ipblockmgr> - manage ip blocking
+B<ipsetmgr> - manage ip blocking
 
 =head1 SYNOPSIS
 
-ipblockmgr [options] --command cmd [parameters]
+ipsetmgr [options] --command cmd [parameters]
 
 
 =head1 OPTIONS

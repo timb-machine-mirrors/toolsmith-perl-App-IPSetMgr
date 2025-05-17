@@ -13,7 +13,7 @@ use strict;
 #################################################################
 #################################################################
 
-package App::IPBlockMgr::Util::IP;
+package App::IPSetMgr::Util::IP;
 
 use Class::Accessorize::All;
 use base qw(Class::Accessorize::All);
@@ -21,7 +21,7 @@ use base qw(Class::Accessorize::All);
 use Data::Dumper;
 use Net::IP qw(:PROC);
 
-$App::IPBlockMgr::Util::IP::Errno = undef;
+$App::IPSetMgr::Util::IP::Errno = undef;
 
 sub
 new
@@ -66,11 +66,11 @@ __END__
 
 =head1 NAME
 
-B<ipblockmgr> - manage ip blocking
+B<ipsetmgr> - manage ip blocking
 
 =head1 SYNOPSIS
 
-ipblockmgr [options] --command cmd [parameters]
+ipsetmgr [options] --command cmd [parameters]
 
 
 =head1 OPTIONS
