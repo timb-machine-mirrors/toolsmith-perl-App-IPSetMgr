@@ -13,23 +13,24 @@ use strict;
 #################################################################
 #################################################################
 
-package App::IPBlockMgr::Core;
+package App::IPSetMgr::Core;
 
-$App::IPBlockMgr::Core::VERSION = '1.0';
+$App::IPSetMgr::Core::VERSION = '1.0';
 
 use Getopt::Object;
 use base qw(Getopt::Object);
 
-use App::IPBlockMgr::Util::IP;
-use App::IPBlockMgr::Apply;
-use App::IPBlockMgr::Apply::IPSet;
+use App::IPSetMgr::Util::IP;
+use App::IPSetMgr::Apply;
+use App::IPSetMgr::Apply::IPSet;
 
-use App::IPBlockMgr::ASN;
+use App::IPSetMgr::ASN;
 
 use Pod::Usage;
 
 use DBI;
 
+use File::Basename;
 use File::Watch;
 
 use Data::Dumper;
@@ -53,8 +54,7 @@ new
             'debug'             => 0,
             'version'           => 0,
 
-            #'database=s'        => '/etc/iptables-extras/ipblock.db',
-            'database=s'        => '/var/lib/ipblockmgr/ipblock.db',
+            'database=s'        => '/var/lib/ipsetmgr/ipset.db',
             'init|initalise'    => 0,
 
             # All use requires a sub-command
@@ -73,7 +73,7 @@ new
 
             # commands that deal with block/unblock
             # should check this for mode
-            'unblock'           => 0,
+            'remove'            => 0,
 
             # To define entries in a db queue entity
             'queue=s'           => undef,
@@ -83,7 +83,7 @@ new
 
             # asn is verified as  /^(as)?\d+$/
             # and stored as digit only
-            'asn=s'     => undef,
+            'asn=s'             => undef,
 
         );
     $self->AddValues( {
@@ -108,7 +108,7 @@ new
 
             } );
 
-    $self->ASHandler( App::IPBlockMgr::ASN->new( 'main' => $self ) );
+    $self->ASHandler( App::IPSetMgr::ASN->new( 'main' => $self ) );
 
     return $self;
 }
@@ -150,7 +150,7 @@ run
     $self->_open_db() || die "Unable to open DB";
 
     # and on with the meat
-    $cmd = $self->commands->{$self->command};
+    $cmd = $self->_cmds->{$self->command};
     $method = $cmd->{'method'};
     $cmd->{'handler'}->$method( @ARGV );
 
@@ -181,7 +181,7 @@ __pure_ip_family
 {
     my $ip = shift;
 
-    my $l = ref($ip) ? $ip : App::IPBlockMgr::Util::IP->new( $ip );
+    my $l = ref($ip) ? $ip : App::IPSetMgr::Util::IP->new( $ip );
 
     #print Dumper($l);
 
@@ -289,7 +289,7 @@ _add_ip
 }
 
 sub
-_fetch_queue
+fetch_queue
 {
     my $self = shift;
     my $nm = shift;
@@ -338,7 +338,7 @@ _ensure_queue
     print STDERR $self->dbh->errstr, "\n"
         if $self->dbh->errstr;
 
-    my $rv = $self->_fetch_queue( $queue );
+    my $rv = $self->fetch_queue( $queue );
 
     return $rv;
 
@@ -353,8 +353,20 @@ _open_db
 
     if ( ! $self->dbh )
     {
-        die "Database does not exist and --init not specified"
-            if ! -f $self->database && ! $self->init;
+        if ( ! -f $self->database && ! $self->init )
+        {
+            my $dir = dirname($self->database);
+            my $gotdir = ( -d $dir );
+            if ( ! $self->init )
+            {
+                die $gotdir
+                   ? "Database does not exist and --init not specified\n"
+                   : "Directory for database ($dir) does not exist and --init not specified\n"
+                   ;
+            }
+            die "Directory for database ($dir) does not exist\n"
+                if ! $gotdir;
+        }
 
         $dbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
                                 '', '',
@@ -379,7 +391,9 @@ _open_db
                 internal integer default 0,
                 comment text,
                 queue_v4 text,
-                queue_v6 text
+                queue_v6 text,
+                maxelem_v4 integer,
+                maxelem_v6 integer
                 );' );
             $dbh->do( 'create unique index if not exists queue_idx on queues( queue );' );
 
@@ -419,9 +433,9 @@ _bulkload_line
         # assume ipt which is basically the same verb & queue 
     }
 
-    if ( ! ( $l = App::IPBlockMgr::Util::IP->new( $b[0] ) ) )
+    if ( ! ( $l = App::IPSetMgr::Util::IP->new( $b[0] ) ) )
     {
-        print STDERR "Ignoring <$b[0]> ". $App::IPBlockMgr::Util::IP::Error. "\n";
+        print STDERR "Ignoring <$b[0]> ". $App::IPSetMgr::Util::IP::Error. "\n";
         return;
     }
     shift @b;
@@ -520,15 +534,22 @@ _apply_queue_family
 }
 
 sub
+__get_max_elem
+{
+    my ($max,$cnt) = @_;
+    return ( $max && $max > $cnt ) ? ( $max, 1 ) : ( $cnt, 0 );
+}
+
+sub
 _apply_these_queues
 {
     my $self = shift;
 
-    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply );
+    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply, $max, $em );
 
     foreach $nm( @_ )
     {
-        $queue = $self->_fetch_queue( $nm, 1 );
+        $queue = $self->fetch_queue( $nm, 1 );
 
         if ( ! $queue || ! $queue->{'queue'} )
         {
@@ -537,11 +558,13 @@ _apply_these_queues
         }
 
         ## TODO: how to work with shared queues (nft) ??
+        ($max,$em) = __get_max_elem( $queue->{'maxelem_v4'}, $queue->{'count_v4'} );
 
-        $apply = App::IPBlockMgr::Apply::IPSet->new(
+        $apply = App::IPSetMgr::Apply::IPSet->new(
                         'name' => $queue->{'queue_v4'},
                         'family' => '4',
-                        'maxsize' => $queue->{'count_v4'},
+                        'maxsize' => $max,
+                        'explicit_max' => $em,
                         );
         #print STDERR Dumper( $apply );
         $apply->start_new_set;
@@ -549,10 +572,12 @@ _apply_these_queues
         $apply->finish_new_set;
 
 
-        $apply = App::IPBlockMgr::Apply::IPSet->new(
+        ($max,$em) = __get_max_elem( $queue->{'maxelem_v6'}, $queue->{'count_v6'} );
+        $apply = App::IPSetMgr::Apply::IPSet->new(
                         'name' => $queue->{'queue_v6'},
                         'family' => '6',
-                        'maxsize' => $queue->{'count_v6'},
+                        'maxsize' => $max,
+                        'explicit_max' => $em,
                         );
         #print STDERR Dumper( $apply );
         $apply->start_new_set;
@@ -567,7 +592,7 @@ livefeed
 {
     my $self = shift;
     my $nm = shift;
-    my $queue = $self->_fetch_queue( $nm, 1 );
+    my $queue = $self->fetch_queue( $nm, 1 );
 }
 
 
@@ -615,7 +640,7 @@ bulkload
     die 'No queue name supplied'
         if ! $self->queue;
 
-    my $rv = $self->_fetch_queue( $self->queue );
+    my $rv = $self->fetch_queue( $self->queue );
     die "Unknown queue - $self->queue"
         if ! $rv->{'queue'};
 
@@ -676,11 +701,11 @@ __END__
 
 =head1 NAME
 
-B<ipblockmgr> - manage ip blocking
+B<ipsetmgr> - manage ip blocking
 
 =head1 SYNOPSIS
 
-ipblockmgr [options] --command cmd [parameters]
+ipsetmgr [options] --command cmd [parameters]
 
 
 =head1 OPTIONS

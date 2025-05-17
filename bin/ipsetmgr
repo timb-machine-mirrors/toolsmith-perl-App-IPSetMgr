@@ -12,9 +12,9 @@ use strict;
 package MAIN;
 
 use Pod::Usage;
-use App::IPBlockMgr::Core;
+use App::IPSetMgr::Core;
 
-my $app = App::IPBlockMgr::Core->new();
+my $app = App::IPSetMgr::Core->new();
 
 $app->Getopts or pod2usage(2);
 pod2usage(1) if $app->help;
@@ -29,11 +29,11 @@ __END__
 
 =head1 NAME
 
-B<ipblockmgr> - manage ip blocking
+B<ipsetmgr> - manage ip blocking
 
 =head1 SYNOPSIS
 
-ipblockmgr [options] --command cmd [parameters]
+ipsetmgr [options] --command cmd [parameters]
 
 
 =head1 OPTIONS

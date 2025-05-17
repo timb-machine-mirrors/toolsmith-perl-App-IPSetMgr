@@ -27,7 +27,6 @@ new
         'debug'         => 1,
 
         'maxsize'       => 65536,
-        'hashsize'      => 16384,
         'expansion'     => 65536,
 
         'outq'          => undef,
@@ -103,8 +102,6 @@ _q_create
         $qname,
         'hash:net family',
         ($self->family eq '4') ? 'inet':'inet6',
-        'hashsize',
-        $self->hashsize,
         'maxelem',
         $maxelem,
         '-exist -quiet' ) );
@@ -127,6 +124,15 @@ start
     return $self->_fh
         if $self->_fh;
 
+    # We make the distinction between a bulk operation and
+    # a single (or limited set) op because the restore option
+    # commits when the queue context changes so large operations
+    # take effect after all the loading completes and allow for
+    # less interference with intended q use.
+    # with the '-' version a given input line is acted on immediately
+    # which is preferred when streaming entries and allows the handle
+    # to be kept open, rather than forcing context changes on the stream
+    # or running a sub-command for every entry.
     my $bulk = shift;
     my $cmd = $bulk ? '|ipset restore >/dev/null' : '|ipset - >/dev/null';
 

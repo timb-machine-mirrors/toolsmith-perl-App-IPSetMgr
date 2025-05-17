@@ -9,7 +9,7 @@ use strict;
 ##
 ## base class for applyto, WIP, stubs to ensure full API
 
-package App::IPBlockMgr::Apply;
+package App::IPSetMgr::Apply;
 
 use Class::Accessorize::All;
 use base qw(Class::Accessorize::All);
@@ -65,11 +65,11 @@ __END__
 
 =head1 NAME
 
-B<ipblockmgr> - manage ip blocking
+B<ipsetmgr> - manage ip blocking
 
 =head1 SYNOPSIS
 
-ipblockmgr [options] --command cmd [parameters]
+ipsetmgr [options] --command cmd [parameters]
 
 
 =head1 OPTIONS
