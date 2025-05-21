@@ -8,11 +8,32 @@ use strict;
 #################################################################
 ##
 ## IPSet version of Apply
-
+##
+##
+## CAUTION
+##
+## ipset command has a very unforgiving behaviour
+## any command that fails will likely kill the pipe.
+## -exists checks only behave cleanly in explicit
+## circumstances (create must have identical params
+## which is tricky since you don't know them).
+## swap operations fail unless both q exist,
+## add/del require a -exist almost always.
+##
+## current woraround. any items that might have
+## this problem should be executed as individual
+## commands, having closed/flushed any files/pipes,
+## and any continuation should start new files/pipes.
+##
+ 
 package App::IPSetMgr::Apply::IPSet;
 
 use App::IPSetMgr::Apply;
 use base qw(App::IPSetMgr::Apply);
+
+use Data::Dumper;
+$Data::Dumper::Indent = 1;
+$Data::Dumper::Sortkeys = 1;
 
 sub
 new
@@ -20,21 +41,24 @@ new
     my $protoverse = shift;
     my $class      = ref($protoverse) || $protoverse;
 
-    my $self = $class->SUPER::new( {}, @_,
+    my $self = $class->SUPER::new( {}, @_, {},
         {
         'type'          => 'ipset',
         'family'        => '4',
-        'debug'         => 1,
+        'debug'         => 0,
 
         'maxsize'       => 65536,
         'expansion'     => 65536,
+        'explicit_max'  => 0,
 
         'outq'          => undef,
         '_fh'           => undef,
-	'_finish'	=> undef,
+        '_finish'       => undef,
         }
         );
 
+    print STDERR "new IPSet ",Dumper( $self )
+        if $self->debug;
     return $self;
 }
 
@@ -43,9 +67,9 @@ _out
 {
     my $self = shift;
     my $line = shift;
-    print STDERR "$line\n"
-        if $self->debug;
-    $self->_fh->print( $line. "\n" );
+    #    print STDERR "$line\n"
+    #    if $self->debug;
+    $self->_fh->print( $line. "\n" ) || die "Failed to output $line - ";
 }
 
 sub
@@ -68,6 +92,28 @@ _q_destroy
     }
 }
 
+sub
+_simple_ensure_q
+{
+    my $self = shift;
+    my $qname = shift;
+
+    # This exists to ensure we can swap, but
+    # there is a problem with the -exist
+    # flag which requires you provide the exact
+    # matching parameters, which we may not know
+    # To avoid this killing the pipe, we run
+    # this as a separate command
+
+    my $cmd = join( ' ',
+        'create',
+        $qname,
+        'hash:net family',
+        ($self->family eq '4') ? 'inet':'inet6',
+        '-exist' );
+    print STDERR "simple_q: $cmd\n";
+    system( "ipset $cmd >/dev/null 2>/dev/null" );
+}
 
 sub
 _q_create
@@ -77,34 +123,47 @@ _q_create
 
     my ($e,$m,$maxelem,$mod,$halfmod);
 
-    $mod     = 65536;
-    $halfmod = 32768;
 
-    # How much room to allow for expansion
-    # 
-    $e = $self->expansion;
-    $e = $mod
-        if $e < $mod;
-    # and make it modulo $mod;
-    $e = int($e / $mod) * $mod;
-
-    if ( $self->maxsize < $halfmod )
+    if ( $self->explicit_max )
     {
-        $maxelem = $mod;
+        $maxelem = $self->explicit_max;
     }
     else
     {
-        $maxelem = ( (int($self->maxsize / $mod) + 1 ) * $mod ) + $e;
-    }
 
-    $self->_out( join( ' ',
-        'create ',
+        $mod     = 65536;
+        $halfmod = 32768;
+
+        # How much room to allow for expansion
+        # 
+        $e = $self->expansion;
+        $e = $mod
+            if $e < $mod;
+        # and make it modulo $mod;
+        $e = int($e / $mod) * $mod;
+
+        if ( $self->maxsize < $halfmod )
+        {
+            $maxelem = $mod;
+        }
+        else
+        {
+            $maxelem = ( (int($self->maxsize / $mod) + 1 ) * $mod ) + $e;
+        }
+    }
+    #print STDERR "Maxelem: $maxelem - ",Dumper( $self );
+
+    my $cmd = join( ' ',
+        'create',
         $qname,
         'hash:net family',
         ($self->family eq '4') ? 'inet':'inet6',
         'maxelem',
         $maxelem,
-        '-exist -quiet' ) );
+        #'-exist -quiet' );
+        '-exist' );
+    print STDERR "_q_create $cmd\n";
+    $self->_out( $cmd );
 }
 
 sub
@@ -134,9 +193,11 @@ start
     # to be kept open, rather than forcing context changes on the stream
     # or running a sub-command for every entry.
     my $bulk = shift;
-    my $cmd = $bulk ? '|ipset restore >/dev/null' : '|ipset - >/dev/null';
+    #my $cmd = $bulk ? '|ipset restore >/dev/null' : '|ipset - >/dev/null';
+    my $cmd = $bulk ? '|ipset restore' : '|ipset - >/dev/null';
+    #my $cmd = $bulk ? '>/var/cache/ipsetmgr/'. $self->name : '|ipset - >/dev/null';
 
-    my $fh = $self->_fh( new IO::File( $cmd ) );
+    $self->_fh( new IO::File( $cmd ) ) || die "Failed to open $cmd - ";
 
     return $self->_fh;
 }
@@ -156,7 +217,8 @@ start_new_set
     $self->outq( $self->name. '_new_'. $$ );
 
     # Ensure the eventual target exists ready for the swap
-    $self->_q_create( $self->name );
+    $self->_simple_ensure_q( $self->name );
+    #$self->_q_create( $self->name );
 
     # and create the work Q with required params
     $self->_q_create( $self->outq );
@@ -173,7 +235,7 @@ apply
     my $self = shift;
 
     return 0
-	if ! $self->outq;
+        if ! $self->outq;
 
     $self->start
         if ! $self->_fh;
@@ -229,7 +291,7 @@ finish
 
     # Call any defined pre-finish
     $finish->( $self )
-	if $finish;
+        if $finish;
 
     # and in case it didn't do the final bit
     $self->_finish_core;
@@ -245,28 +307,6 @@ finish
 #################################################################
 
 __END__
-
-=head1 NAME
-
-B<ipsetmgr> - manage ip blocking
-
-=head1 SYNOPSIS
-
-ipsetmgr [options] --command cmd [parameters]
-
-
-=head1 OPTIONS
-
-=over 8
-
-=back
-
-=head1 VERSION
-
-version 2.0
-
-
-=cut
 
 #################################################################
 #################################################################

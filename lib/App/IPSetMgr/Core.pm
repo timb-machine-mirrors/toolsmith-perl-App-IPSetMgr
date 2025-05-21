@@ -33,6 +33,8 @@ use DBI;
 use File::Basename;
 use File::Watch;
 
+use Time::HiRes qw( gettimeofday tv_interval );
+
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
 $Data::Dumper::Sortkeys = 1;
@@ -61,7 +63,7 @@ new
             'command|cmd|c=s'   => undef,
 
             # For commands that could support a file
-            'file|f=s'          => undef,
+            'filename|file|f=s' => undef,
 
             'format=s'          => 'ipset',
 
@@ -273,6 +275,7 @@ _add_ip
     my $queue = shift;
     my $comment = shift || '';
     my $src = shift || '';
+    my $bulk = shift || 0;
 
     my ($pure, $family);
 
@@ -285,7 +288,19 @@ _add_ip
     print STDERR "Unable to insert ip_entries( $queue, $pure ) ". $self->dbh->errstr. "\n"
         if $self->dbh->errstr;
 
-    return $self->_fetch_pure_ip_queue( $pure, $queue );
+    return $bulk ? 1 : $self->_fetch_pure_ip_queue( $pure, $queue );
+}
+
+sub
+_count_q_family
+{
+    my $self = shift;
+    my $nm = shift;
+    my $row = $self->dbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries where queue = ? group by ip_family",
+                  'ip_family', undef, $nm );
+    print STDERR $self->dbh->errstr. "\n"
+        if $self->dbh->errstr;
+    return ( $row->{'4'}->{'count'}, $row->{'6'}->{'count'} );
 }
 
 sub
@@ -293,20 +308,13 @@ fetch_queue
 {
     my $self = shift;
     my $nm = shift;
+
     my $rv = $self->dbh->selectrow_hashref( "select * from queues where queue = ?",
                                               { Slice => {} }, $nm
                                           );
     # Add stats ?
-    if (@_)
-    {
-        my ($row);
-        $row = $self->dbh->selectrow_hashref( "select count(*) from ip_entries where queue = ? and family='4'",
-                                              { Slice => {} }, $nm );
-        $rv->{'count_v4'} = $row->{'count'};
-        $row = $self->dbh->selectrow_hashref( "select count(*) from ip_entries where queue = ? and family='6'",
-                                              { Slice => {} }, $nm );
-        $rv->{'count_v6'} = $row->{'count'};
-    }
+    ( $rv->{'count_v4'}, $rv->{'count_v6'} ) = $self->_count_q_family( $nm );
+    print Dumper( $rv );
     return $rv;
 }
 
@@ -315,6 +323,8 @@ _fetch_all_queues
 {
     my $self = shift;
     my $rv = $self->dbh->selectall_arrayref( "SELECT * from queues order by queue", { Slice => {} } );
+    print STDERR $self->dbh->errstr
+       if $self->dbh->errstr;
     return $rv;
 }
 
@@ -418,7 +428,7 @@ _bulkload_line
     @b = split /\s+/, $line;
 
     # ipset save
-    return if $b[0] eq 'create';
+    return 0 if $b[0] eq 'create';
 
     # ipset save
     if ( $b[0] eq 'add' )
@@ -451,7 +461,7 @@ _bulkload_line
     }
 
     # Should now have everything
-    $self->_add_ip( $l, $self->queue, $comment, '' );
+    return $self->_add_ip( $l, $self->queue, $comment, '', 1 );
 }
 
 sub
@@ -459,9 +469,19 @@ _bulkload_from_fh
 {
     my $self = shift;
     my $fh = shift;
+    my $progress = shift;
 
-    my($fname,$line);
+    my($fname,$line,$cnt,$work,$rv,$pp,$pstr);
 
+    $pstr = [
+        "|\r",
+        "/\r",
+        "-\r",
+        "\\\r",
+        ];
+
+    $work = $cnt = 0;
+    $self->dbh->begin_work;
     while( defined( $line = $fh->getline ) )
     {
         chomp($line);
@@ -470,38 +490,96 @@ _bulkload_from_fh
         next if substr($line,0,1) eq '#';
         next if ! length($line);
 
-        $self->_bulkload_line( $line );
+        $rv = $self->_bulkload_line( $line );
+        $work += $rv;
+        $cnt  += $rv;
+        if ($work>1000) # ticks about right
+        {
+            $self->dbh->commit;
+            $self->dbh->begin_work;
+            $work = 0;
+            if ($progress)
+            {
+                print STDERR $pstr->[$pp++];
+                $pp &= 0x03;
+            }
+        }
     };
-    return;
+    $self->dbh->commit;
+    return $cnt;
+}
+
+sub
+_bulkload_named_file
+{
+    my $self = shift;
+    my($fname,$fh,$cnt);
+
+    foreach $fname( @_ )
+    {
+        die "File does not exist - $fname"
+            if ! -f $fname;
+
+        $fh = IO::File->new( $fname, 'r' );
+
+        die "Unable to open file $fname"
+            if ! $fh;
+
+        print STDERR "Loading $fname\n";
+        $cnt = $self->_bulkload_from_fh( $fh, -t \*STDERR );
+        print STDERR "Loaded $cnt entries\n";
+
+        $fh->close;
+    }
 }
 
 sub
 _bulkload_files
 {
     my $self = shift;
-    my($fname,$fh,$fmt,$line);
+    my($fname,$fh,$fmt,$line,$loaded);
     foreach $fname( @_ )
     {
         if ( $fname eq '-' )
         {
             # stdin load
-            $self->_bulkload_from_fh( \*STDIN );
+            print STDERR "Loading from STDIN";
+            my $cnt = $self->_bulkload_from_fh( \*STDIN, -t \*STDERR );
+            print STDERR "Loaded $cnt entries\n";
         }
         else
         {
-            die "File does not exist"
-                if ! -f $fname;
-
-            $fh = IO::File->new( $fname, 'r' );
-
-            die "Unable to open file $fname"
-                if ! $fh;
-
-            $self->_bulkload_from_fh( $fh );
-
-            $fh->close;
+            $self->_bulkload_named_file( $fname );
         }
     }
+}
+
+sub
+_fetch_queue_ip_entries
+{
+    my $self = shift;
+    my $queue = shift;
+    my $family = shift;
+    my $offset = shift;
+
+    my $t0 = [gettimeofday];
+    #my $rows = $self->dbh->selectall_arrayref(
+    #    "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr limit 1000 offset ?",
+    #    { Slice => {} }, $queue, $family, $offset );
+    my ($rows);
+
+    if ($offset)
+    {
+        return undef;
+    }
+
+    $rows = $self->dbh->selectall_arrayref(
+        "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
+        { Slice => {} }, $queue, $family );
+    my $elapsed = tv_interval ( $t0, [gettimeofday]);
+    print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
+    $self->_db_warn;
+    return scalar(@$rows) ? $rows : undef;
 }
 
 sub
@@ -512,32 +590,29 @@ _apply_queue_family
     my $family = shift;
     my $applyto = shift;
 
-    my ( $sth, $rv, $cnt, $offset, $rows );
+    my ( $sth, $rv, $cnt, $offset, $row, $rows );
 
-    $sth = $self->dbh->prepare_cached( "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr" );
-    $self->_db_warn;
+    # not got an efficient cursor-like limit/offset
+    # syntax worked out yet.
+    # will keep this code in preparation, but for
+    # now we let the fetch routine grab everything
+    # at once, and then nothing.
+    $offset = 0;
 
-    $rv = $sth->execute( $queue->{'queue'}, $family );
-    $self->_db_warn;
-
-    $rows = [];
-
-    while( my $row = ( shift(@$rows) || # get row from cache, or reload cache:
-                         shift(@{$rows=$sth->fetchall_arrayref({},1000)||[]}) )
-        )
+    while( ( $rows = $self->_fetch_queue_ip_entries( $queue->{'queue'}, $family, $offset ) ) )
     {
-        $applyto->apply( $row->{'ip_orig'} );
-    }
-    $sth->finish;
+        $offset += scalar( @$rows );
+        my $t0 = [gettimeofday];
+        while( ( $row = shift(@$rows) ) )
+        {
+            $applyto->apply( $row->{'ip_orig'} );
+        };
+        my $elapsed = tv_interval ( $t0, [gettimeofday]);
+        print STDERR "Applied in $elapsed\n";
+    };
+    print STDERR "Return\n";
 
     return;
-}
-
-sub
-__get_max_elem
-{
-    my ($max,$cnt) = @_;
-    return ( $max && $max > $cnt ) ? ( $max, 1 ) : ( $cnt, 0 );
 }
 
 sub
@@ -545,7 +620,7 @@ _apply_these_queues
 {
     my $self = shift;
 
-    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply, $max, $em );
+    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply4, $apply6 );
 
     foreach $nm( @_ )
     {
@@ -557,32 +632,39 @@ _apply_these_queues
             next;
         }
 
-        ## TODO: how to work with shared queues (nft) ??
-        ($max,$em) = __get_max_elem( $queue->{'maxelem_v4'}, $queue->{'count_v4'} );
+        print STDERR "QUEUE: ", Dumper( $queue );
 
-        $apply = App::IPSetMgr::Apply::IPSet->new(
+        ## TODO: how to work with shared queues (nft) ??
+        #
+        $apply4 = App::IPSetMgr::Apply::IPSet->new(
                         'name' => $queue->{'queue_v4'},
                         'family' => '4',
-                        'maxsize' => $max,
-                        'explicit_max' => $em,
+                        'maxsize' => $queue->{'count_v4'} || 0,
+                        'explicit_max' => $queue->{'maxelem_v4'} || 0,
                         );
         #print STDERR Dumper( $apply );
-        $apply->start_new_set;
-        $self->_apply_queue_family( $queue, '4', $apply );
-        $apply->finish_new_set;
+        print STDERR "start set 4 \n";
+        $apply4->start_new_set;
+        print STDERR "apply set 4 \n";
+        $self->_apply_queue_family( $queue, '4', $apply4 );
+        print STDERR "finish set 4 \n";
+        $apply4->finish_new_set;
+        undef $apply4;
+
+        print STDERR "Now for V6\n";
 
 
-        ($max,$em) = __get_max_elem( $queue->{'maxelem_v6'}, $queue->{'count_v6'} );
-        $apply = App::IPSetMgr::Apply::IPSet->new(
+        $apply6 = App::IPSetMgr::Apply::IPSet->new(
                         'name' => $queue->{'queue_v6'},
                         'family' => '6',
-                        'maxsize' => $max,
-                        'explicit_max' => $em,
+                        'maxsize' => $queue->{'count_v6'} || 0,
+                        'explicit_max' => $queue->{'maxelem_v6'} || 0,
                         );
-        #print STDERR Dumper( $apply );
-        $apply->start_new_set;
-        $self->_apply_queue_family( $queue, '6', $apply );
-        $apply->finish_new_set;
+        print STDERR Dumper( $apply6 );
+        $apply6->start_new_set;
+        $self->_apply_queue_family( $queue, '6', $apply6 );
+        $apply6->finish_new_set;
+        undef $apply6;
 
     }
 }
@@ -598,6 +680,27 @@ livefeed
 
 #################################################################
 #################################################################
+##
+## std input validation
+
+sub
+require_valid_queue
+{
+    my $self = shift;
+
+    die 'No queue name supplied'
+        if ! $self->queue;
+
+    my $rv = $self->fetch_queue( $self->queue );
+    die "Unknown queue - ". $self->queue
+        if ! $rv->{'queue'};
+
+    return $rv;
+}
+
+
+#################################################################
+#################################################################
 
 sub
 q_list
@@ -605,10 +708,7 @@ q_list
     my $self = shift;
     # if params, list contents ??
 
-    my $rv = $self->dbh->selectall_arrayref(
-          "SELECT * from queues order by queue",
-          { Slice => {} }, undef
-      );
+    my $rv = $self->_fetch_all_queues();
 
     foreach (@$rv)
     {
@@ -637,17 +737,16 @@ bulkload
 {
     my $self = shift;
 
-    die 'No queue name supplied'
-        if ! $self->queue;
-
-    my $rv = $self->fetch_queue( $self->queue );
-    die "Unknown queue - $self->queue"
-        if ! $rv->{'queue'};
+    my $rv = $self->require_valid_queue;
 
     die "format must be ipset or ipt"
         if $self->format ne 'ipset' && $self->format ne 'ipt';
 
-    $self->_bulkload_files( @_ );
+    $self->_bulkload_files( $self->filename )
+        if $self->filename;
+
+    $self->_bulkload_files( @_ )
+        if scalar(@_);
 
     return 0;
 }
@@ -681,12 +780,6 @@ apply_queues
     }
 
     return 0;
-}
-
-sub
-asnload
-{
-    my $self = shift;
 }
 
 #################################################################

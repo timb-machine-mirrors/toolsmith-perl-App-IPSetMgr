@@ -63,28 +63,6 @@ finish
 
 __END__
 
-=head1 NAME
-
-B<ipsetmgr> - manage ip blocking
-
-=head1 SYNOPSIS
-
-ipsetmgr [options] --command cmd [parameters]
-
-
-=head1 OPTIONS
-
-=over 8
-
-=back
-
-=head1 VERSION
-
-version 2.0
-
-
-=cut
-
 #################################################################
 #################################################################
 
