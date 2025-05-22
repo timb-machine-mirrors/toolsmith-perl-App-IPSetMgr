@@ -62,7 +62,7 @@ new
             'asnload'   => 'asnload',
 
             'asncleanup'=> 'asncleanup',
-            'asnapply'  => 'asnapply',
+            'asnbuild'  => 'asnbuild',
 
             # add/remove a given AS
             # asn is verified as  /^(as)?\d+$/
@@ -160,6 +160,7 @@ sub remove      { my $self = shift; return $self->main->remove(@_); }
 sub apply       { my $self = shift; return $self->main->apply(@_); }
 sub fetch_queue { my $self = shift; return $self->main->fetch_queue(@_); }
 sub require_valid_queue { my $self = shift; return $self->main->require_valid_queue(@_); }
+sub flush_ip_entries_for_queue { my $self = shift; return $self->main->flush_ip_entries_for_queue(@_); }
 
 
 #################################################################
@@ -168,7 +169,7 @@ sub require_valid_queue { my $self = shift; return $self->main->require_valid_qu
 ##
 
 sub
-_get_bid
+_allocate_bid
 {
     my $self = shift;
 
@@ -193,6 +194,17 @@ _get_bid
        if $self->dbh->errstr;
 
     print STDERR "Allocating batch id ". $row->{'batch_id'}. "\n";
+    return $row->{'batch_id'};
+}
+
+sub
+_fetch_last_bid
+{
+    my $self = shift;
+    my ($row);
+    $row = $self->dbh->selectrow_hashref( 'select * from asn_batch order by load_dttm desc limit 1', undef );
+    print STDERR $self->dbh->errstr
+       if $self->dbh->errstr;
     return $row->{'batch_id'};
 }
 
@@ -286,7 +298,7 @@ _select_all_asn_not_updated
 }
 
 sub
-select_all_asn
+_select_all_asn
 {
     my $self = shift;
 
@@ -385,14 +397,14 @@ know_asn
 
 
 sub
-generate_all_asn_entry_queue
+_generate_all_asn_entry_queue
 {
     my $self = shift;
 
     my ($allasn, $flushed, $asn, $blocks, $block, $ranges, $range, $queue, $cidr );
 
     # And now for simplicity we regenerate everything
-    $allasn = $self->select_all_asn; # all known asn as hash keyed by asn
+    $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
@@ -405,7 +417,7 @@ generate_all_asn_entry_queue
 
             # to ensure we don't wipe out previous work
             # flush each queue the first block we meet
-            $flushed->{$queue} = $self->main->_flush_all_ip_for_queue( $queue )
+            $flushed->{$queue} = $self->flush_ip_entries_for_queue( $queue )
                 if ! exists $flushed->{$queue};
 
             # add all the queue entries for these ranges
@@ -433,7 +445,7 @@ _fetch_all_asn_entry_queue
 }
 
 sub
-flush_all_asn_entry_queue
+_flush_all_asn_entry_queue
 {
     my $self = shift;
 
@@ -441,7 +453,7 @@ flush_all_asn_entry_queue
 
     foreach( @$blkq )
     {
-        $self->main->_flush_all_ip_for_queue( $_->{'queue'} );
+        $self->flush_ip_entries_for_queue( $_->{'queue'} );
     }
     return;
 }
@@ -467,15 +479,15 @@ _add_asn_q_entry_ip_entries
 }
 
 sub
-regenerate_all_asn_entry_queue
+_regenerate_all_asn_entry_queue
 {
     my $self = shift;
 
     my ($allasn, $flushed, $asn, $blocks, $block, $ranges, $range, $queue, $cidr );
 
     # And now for simplicity we regenerate everything
-    $self->flush_all_asn_entry_queue;
-    $allasn = $self->select_all_asn; # all known asn as hash keyed by asn
+    $self->_flush_all_asn_entry_queue;
+    $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
@@ -535,9 +547,9 @@ asnload
         return undef;
     }
 
-    $bid = $self->_get_bid( $file );
+    $bid = $self->_allocate_bid( $file );
 
-    $allasn = $self->select_all_asn; # all known asn as hash keyed by asn
+    $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
 
     while( defined ( $line = $fh->getline ) )
     {
@@ -567,20 +579,62 @@ asnload
     #
     # * If an AS has gone, all blocks for that AS must go
     #
-    $retired = $self->_select_all_asn_not_updated( $bid );
-    foreach $asn( keys %$retired )
-    {
-        $self->_remove_asn( $asn );
-    }
+    $self->_asncleanup( $bid );
 
     # And now for simplicity we regenerate everything
-    $self->regenerate_all_asn_entry_queue;
+    $self->_regenerate_all_asn_entry_queue;
 
     # and reapply ???
     $self->apply_all_asn_queue
         if $self->apply;
 
     return;
+}
+
+sub
+_asncleanup
+{
+    my $self = shift;
+    my $bid  = shift;
+
+    my ($retired,$asn);
+
+    print STDERR "_asncleanup: $bid\n"
+        if $self->debug;
+
+    ## Now deal with the consequences of this load
+    #
+    # * If an AS has gone, all blocks for that AS must go
+    #
+    $retired = $self->_select_all_asn_not_updated( $bid );
+    foreach $asn( keys %$retired )
+    {
+        $self->_remove_asn( $asn );
+    }
+
+}
+
+sub
+asncleanup
+{
+    my $self = shift;
+
+    my $bid = $self->_fetch_last_bid;
+
+    return $self->_asncleanup( $bid );
+}
+
+sub
+asnbuild
+{
+    my $self = shift;
+
+    # And now for simplicity we regenerate everything
+    $self->_regenerate_all_asn_entry_queue;
+
+    # and reapply ???
+    $self->apply_all_asn_queue
+        if $self->apply;
 }
 
 sub
@@ -801,10 +855,22 @@ The data is loaded into two tables
 
 Each time a file is loaded a batch_id is allocated and asn_info
 and asn_range is inserted/updated with the current data and the
-batch_id. This allows a post-load routine to handle purge/cleanup
-of obsolete/removed items.
+batch_id. This allows a post-load routines to handle purge/cleanup
+of obsolete/removed items. These routines can be called
+separately as asncleanup and asnbuild.
 
     ipsetmgr --command asnload --file ip2asn.tsv
+
+=head2 asncleanup
+
+Perform a prune of all non-current batch_id entries in asn_info
+and asn_q_entry.
+
+=head2 asnbuild
+
+Flush and rebuild all queues referenced in asn_q_entry with the
+current data from the asn_entry table.
+
 
 =head2 asnqentry (asnblock/asnunblock)
 

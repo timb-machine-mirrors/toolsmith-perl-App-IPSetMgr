@@ -142,6 +142,9 @@ run
 
     my ($cmd,$method);
 
+    $self->ASHandler->debug( $self->debug );
+    $self->ASHandler->verbose( $self->verbose );
+
     $self->command( 'list' )
         if ! $self->command;
 
@@ -244,12 +247,12 @@ _fetch_ip_queue
 }
 
 sub
-_flush_all_ip_for_queue
+flush_ip_entries_for_queue
 {
     my $self = shift;
     my $queue = shift;
 
-    $self->dbh->do( "delete from ip_entries where queue = ?", $queue );
+    $self->dbh->do( "delete from ip_entries where queue = ?", undef, $queue );
 
     return 1;
 }
@@ -262,7 +265,7 @@ _del_ip
     my $ip = shift;
     my $queue = shift;
 
-    $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", $queue, $ip );
+    $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $ip );
 
     return;
 }
