@@ -83,10 +83,6 @@ new
             'queue_6=s'         => undef,
             'comment=s'         => '',
 
-            # asn is verified as  /^(as)?\d+$/
-            # and stored as digit only
-            'asn=s'             => undef,
-
         );
     $self->AddValues( {
         'dbh'           => undef,
@@ -154,6 +150,9 @@ run
     # Now initialise stuff
     $self->_open_db() || die "Unable to open DB";
 
+    # and preflight for everybody else
+    $self->ASHandler->preflight_check();
+
     # and on with the meat
     $cmd = $self->_cmds->{$self->command};
     $method = $cmd->{'method'};
@@ -197,7 +196,7 @@ sub
 _db_warn
 {
     my $self = shift;
-    print STDERR "DB: ", $self->dbh->errstr
+    print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr
         if $self->dbh->errstr;
 }
 
@@ -213,7 +212,7 @@ _find_ip
 
     ($ip, $pure, $family) = __pure_ip_family( $ip );
 
-    my $rv = $self->dbh->selectrow_hashref( "select from ipentries where queue = ? and ip_addr = ?", undef,
+    my $rv = $self->dbh->selectrow_hashref( "select from ip_entries where queue = ? and ip_addr = ?", undef,
                 $queue, $pure );
 
     return $rv;
@@ -271,11 +270,54 @@ _del_ip
 }
 
 sub
+DeleteIPEntriesForQueue
+{
+    my $self = shift;
+    my $queue = shift;
+
+    my ($ip,$pure,$family);
+
+    foreach my $ip( @_ )
+    {
+        ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+        $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $pure );
+        $self->_db_warn( "Unable to delete ip_entries( $queue, $pure ) " );
+    }
+
+    return 1;
+}
+
+sub
+AddIPEntriesForQueue
+{
+    my $self = shift;
+    my $queue = shift;
+    my $comment = shift || '';
+    my $src = shift || '';
+
+    my ($ip,$pure,$family);
+
+    foreach my $ip( @_ )
+    {
+        ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+        $self->dbh->do( "insert into ip_entries( queue, ip_addr, ip_orig, ip_family, ip_src, ip_comment)
+                        values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
+                    $queue, $pure, $ip, $family, $src, $comment );
+
+        $self->_db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
+    }
+
+    return 1;
+}
+
+sub
 _add_ip
 {
     my $self = shift;
-    my $ip = shift;
     my $queue = shift;
+    my $ip = shift;
     my $comment = shift || '';
     my $src = shift || '';
     my $bulk = shift || 0;
@@ -410,10 +452,6 @@ _open_db
                 );' );
             $dbh->do( 'create unique index if not exists queue_idx on queues( queue );' );
 
-
-            ## AS related
-            $self->ASHandler->ensure_db( $dbh );
-
         }
         $self->set( 'dbh', $dbh );
     }
@@ -464,7 +502,7 @@ _bulkload_line
     }
 
     # Should now have everything
-    return $self->_add_ip( $l, $self->queue, $comment, '', 1 );
+    return $self->_add_ip( $self->queue, $l, $comment, '', 1 );
 }
 
 sub
