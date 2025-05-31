@@ -14,14 +14,12 @@ use strict;
 #################################################################
 #################################################################
 
-package App::IPSetMgr::ASN;
+package App::IPSetMgr::Commands::ASN;
 
-$App::IPSetMgr::ASN::VERSION = '1.0';
+$App::IPSetMgr::Commands::ASN::VERSION = '1.0';
 
-use Class::Accessorize::All;
-use base qw(Class::Accessorize::All);
-
-#use App::IPSetMgr::Util::IP;
+use App::IPSetMgr::Commands::base;
+use base qw(App::IPSetMgr::Commands::base);
 
 use File::Basename;
 use IO::File;
@@ -65,7 +63,7 @@ new
         if ! $self->main;
 
     $self->main->AddOptions( {
-            'asndatabase'       => undef,
+            'asndatabase=s'     => undef,
 
             # asn is verified as  /^(as)?\d+$/
             # and stored as digit only
@@ -74,7 +72,7 @@ new
         } );
 
 
-    # And install command handled
+    # And install command handlers
     $self->main->add_command_handlers( $self,
         {
             ## AS Related commands
@@ -109,17 +107,8 @@ new
 #################################################################
 #################################################################
 ##
-## Some elements are always in the parent
 
-#sub asn         { my $self = shift; return $self->main->asn(@_); }
-#sub asndatabase { my $self = shift; return $self->main->asndatabase(@_); }
-sub dbh         { my $self = shift; return $self->main->dbh(@_); }
-sub filename    { my $self = shift; return $self->main->filename(@_); }
-sub queue       { my $self = shift; return $self->main->queue(@_); }
-sub remove      { my $self = shift; return $self->main->remove(@_); }
-sub apply       { my $self = shift; return $self->main->apply(@_); }
-sub fetch_queue { my $self = shift; return $self->main->fetch_queue(@_); }
-sub require_valid_queue { my $self = shift; return $self->main->require_valid_queue(@_); }
+
 sub flush_ip_entries_for_queue { my $self = shift; return $self->main->flush_ip_entries_for_queue(@_); }
 
 
@@ -130,6 +119,8 @@ sub
 preflight_check
 {
     my $self = shift;
+
+    # No need to SUPER
 
     my $asn = $self->main->asn;
 
@@ -166,6 +157,9 @@ ensure_db
                             '', '',
                         { RaiseError => 0, PrintError => 0, AutoCommit => 1 },
                         );
+
+    $self->asndbh( $dbh );
+
     # Direct into supplied dbh
     # everything else must use object method
 
@@ -178,6 +172,7 @@ ensure_db
         load_dttm text not null,
         note text
         );' );
+    $self->db_warn;
 
     $dbh->do( 'create table if not exists asn_info(
         asn integer primary key not null,
@@ -186,7 +181,9 @@ ensure_db
         owner text no null,
         note text
         );' );
+    $self->db_warn;
     $dbh->do( 'create unique index if not exists asninfo_asn_idx on asn_info( asn );' );
+    $self->db_warn;
 
     $dbh->do( 'create table if not exists asn_range(
         batch_id integer not null default 0,
@@ -194,10 +191,15 @@ ensure_db
         upper_ip text not null,
         asn integer not null
         );' );
+    $self->db_warn;
     $dbh->do( 'create unique index if not exists asnrange_ips_idx on asn_range( lower_ip, upper_ip );' );
+    $self->db_warn;
     $dbh->do( 'create index if not exists asnrange_lower_idx on asn_range( lower_ip );' );
+    $self->db_warn;
     $dbh->do( 'create index if not exists asnrange_upper_idx on asn_range( upper_ip );' );
+    $self->db_warn;
     $dbh->do( 'create index if not exists asnrange_asn_idx on asn_range( asn );' );
+    $self->db_warn;
 
     # ASN blocks create their own named queues,
     # which should only be populated from these blocks
@@ -206,7 +208,9 @@ ensure_db
         queue text not null,
         note text
         );' );
+    $self->db_warn;
     $dbh->do( 'create unique index if not exists asn_q_entry_idx on asn_q_entry( asn, queue );' );
+    $self->db_warn;
 
     # TODO: define tables to allow blocking of 
     #
@@ -220,8 +224,6 @@ ensure_db
     #    addition requires the subnet is in the asn
     #    removal occurs when the subnet is no longer owned by the asn
 
-    $self->asndbh( $dbh );
-
     return 1;
 }
 
@@ -231,7 +233,7 @@ ensure_db
 ##
 
 sub
-_db_warn
+db_warn
 {
     my $self = shift;
     print STDERR "ASNDB: ", ($_[0] || ''), $self->asndbh->errstr
@@ -251,14 +253,14 @@ _allocate_bid
     # to ensure we have a batch_id
     $self->asndbh->do( 'insert into asn_batch(batch_id,load_dttm,note) values(?,?,?)',
                     undef, undef, $time, 'loading '. shift || '' );
-    $self->_db_warn;
+    $self->db_warn;
 
     $row = $self->asndbh->sqlite_last_insert_rowid();
-    $self->_db_warn;
+    $self->db_warn;
 
     $row = $self->asndbh->selectrow_hashref( 'select * from asn_batch where batch_id = ?',
                     undef, $row );
-    $self->_db_warn;
+    $self->db_warn;
 
     print STDERR "Allocating batch id ". $row->{'batch_id'}. "\n";
     return $row->{'batch_id'};
@@ -270,7 +272,7 @@ _fetch_last_bid
     my $self = shift;
     my ($row);
     $row = $self->asndbh->selectrow_hashref( 'select * from asn_batch order by load_dttm desc limit 1', undef );
-    $self->_db_warn;
+    $self->db_warn;
     return $row->{'batch_id'};
 }
 
@@ -282,7 +284,7 @@ _remove_old_bid
 
     # delete all old batch
     $self->asndbh->do( 'delete from asn_batch where batch_id != ?', undef, $bid );
-    $self->_db_warn;
+    $self->db_warn;
 }
 
 sub
@@ -293,7 +295,7 @@ _remove_old_asn
 
     # delete all old asn
     $self->asndbh->do( 'delete from asn_info where batch_id != ?', undef, $bid );
-    $self->_db_warn;
+    $self->db_warn;
 }
 
 sub
@@ -304,7 +306,7 @@ _fetch_asn
     my $rv = $self->asndbh->selectrow_hashref( "select * from asn_info where asn = ?",
                                               { Slice => {} }, $asn
                                           );
-    $self->_db_warn;
+    $self->db_warn;
     return $rv;
 }
 
@@ -316,7 +318,7 @@ _ranges_for_asn
     my $self  = shift;
     my $asn   = shift;
     my $ranges = $self->asndbh->selectall_arrayref( "select * from asn_range where asn = ?", { Slice => {} }, $asn );
-    $self->_db_warn;
+    $self->db_warn;
     return $ranges;
 }
 
@@ -328,7 +330,7 @@ _fetch_asn_q_entry_for_queue
     my $queue   = shift;
     my $asn_q_entry = $self->asndbh->selectrow_hashref( "select * from asn_q_entry where asn = ? and queue = ?",
                         { Slice => {} }, $asn, $queue );
-    $self->_db_warn;
+    $self->db_warn;
     return $asn_q_entry;
 }
 
@@ -338,7 +340,7 @@ _blocks_for_asn
     my $self = shift;
     my $asn   = shift;
     my $blocks = $self->asndbh->selectall_arrayref( "select * from asn_q_entry where asn = ?", { Slice => {} }, $asn );
-    $self->_db_warn;
+    $self->db_warn;
     return $blocks;
 }
 
@@ -351,7 +353,7 @@ _select_all_asn_not_updated
     # after loading a batch we need to deal with all dead asn
     my $rv = $self->asndbh->selectall_hashref( 'select * from asn_info where batch_id != ?',
                                             'asn', undef, $retiring );
-    $self->_db_warn;
+    $self->db_warn;
 
     return $rv;
 }
@@ -362,7 +364,7 @@ _select_all_asn
     my $self = shift;
 
     my $rv = $self->asndbh->selectall_hashref( 'select * from asn_info', 'asn' );
-    $self->_db_warn;
+    $self->db_warn;
 
     return $rv;
 }
@@ -388,13 +390,13 @@ upsert_asn_range
     $self->asndbh->do( "insert into asn_range(batch_id,lower_ip,upper_ip,asn) values(?,?,?,?)
             on conflict( lower_ip, upper_ip ) do update set batch_id = excluded.batch_id, asn = excluded.asn",
             undef, $bid, $lower_ip, $upper_ip, $asn );
-    $self->_db_warn;
+    $self->db_warn;
 
     if ($fetch)
     {
         $rv = $self->asndbh->selectrow_hashref( "select * from asn_range where lower_ip = ? and upper_ip = ?",
                             undef, $lower_ip, $upper_ip );
-        $self->_db_warn;
+        $self->db_warn;
     }
 
     return $rv;
@@ -414,10 +416,10 @@ add_asn
     #                undef, $batch, $asn, $cc, $desc, $note || '' );
     $self->asndbh->do( 'insert into asn_info( batch_id, asn, country, owner, note ) values(?,?,?,?,?)',
                     undef, $batch, $asn, $cc, $desc, $note || '' );
-    $self->_db_warn;
+    $self->db_warn;
 
     my $row = $self->asndbh->selectrow_hashref( 'select * from asn_info where asn = ?', undef, $asn );
-    $self->_db_warn;
+    $self->db_warn;
 
     $hash->{$asn} = $row
         if $hash && $row;
@@ -438,7 +440,7 @@ know_asn
         if ( $hash->{$asn}->{'batch_id'} != $batch )
         {
             $self->asndbh->do( 'update asn_info set batch_id = ? where asn = ?', undef, $batch, $asn );
-            $self->_db_warn;
+            $self->db_warn;
             $hash->{$asn}->{'batch_id'} = $batch;
         }
     }
@@ -489,7 +491,7 @@ _fetch_all_asn_entry_queue
     my $self = shift;
     my $rv = $self->asndbh->selectall_arrayref( "select distinct(queue) from asn_q_entry order by queue",
                                               { Slice => {} } );
-    $self->_db_warn;
+    $self->db_warn;
     return $rv;
 }
 
@@ -718,7 +720,7 @@ _remove_asn
 
     # and finally remove the asn_info
     $self->asndbh->do( 'delete from asn_info where asn = ?', undef, $asn );
-    $self->_db_warn;
+    $self->db_warn;
 
     return;
 }
@@ -742,7 +744,7 @@ _unblockasnqueue
     # and remove the block
     $self->asndbh->do( 'delete from asn_q_entry where asn = ? and queue = ?', undef, $asn, $queue )
         if $delete;
-    $self->_db_warn;
+    $self->db_warn;
 
     return;
 }
@@ -770,7 +772,7 @@ _asnadd
     # we don't return anything from this insert, so ...
     $asnblock = $self->asndbh->do( 'insert into asn_q_entry(asn,queue,note) values(?,?,?)',
                     undef, $asninfo->{'asn'}, $queueinfo->{'queue'}, $note );
-    $self->_db_warn;
+    $self->db_warn;
 
     if (!$asnblock)
     {
@@ -902,7 +904,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::ASN> - asn data and asn queue management
+B<App::IPSetMgr::Commands::ASN> - asn data and asn queue management
 
 =head1 SYNOPSIS
 

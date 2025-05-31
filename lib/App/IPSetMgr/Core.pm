@@ -24,7 +24,12 @@ use App::IPSetMgr::Util::IP;
 use App::IPSetMgr::Apply;
 use App::IPSetMgr::Apply::IPSet;
 
-use App::IPSetMgr::ASN;
+use Module::Pluggable
+    search_path => 'App::IPSetMgr::Commands',
+    sub_name => '_subcmds',
+    except => ['App::IPSetMgr::Commands::base'],
+    instantiate => 'new',
+    ;
 
 use Pod::Usage;
 
@@ -82,31 +87,43 @@ new
             'queue_4=s'         => undef,
             'queue_6=s'         => undef,
             'comment=s'         => '',
+            'source=s'          => '',
+
+            'handler'           => undef,
+            'name'              => undef,
 
         );
     $self->AddValues( {
         'dbh'           => undef,
 
-        'ASHandler'     => undef,
+        '_handlers'     => [],
 
         '_cmds'         => {},
+
+        '_sources'      => [],
 
         } );
 
     $self->add_command_handlers( $self, {
 
             'list'      => 'q_list',
+            'commands'  => 'command_list',
 
             'addqueue'  => 'addqueue',
             'newqueue'  => 'addqueue',
 
-            'bulkload'  => 'bulkload',
-
             'apply'     => 'apply_queues',
+
+            'define'    => 'define_source',
+            'enable'    => 'enable_source',
+            'disable'   => 'disable_source',
+            'sources'   => 'list_sources',
 
             } );
 
-    $self->ASHandler( App::IPSetMgr::ASN->new( 'main' => $self ) );
+    # Fetch all additional commands
+    my @subs = $self->_subcmds( 'main' => $self );
+    $self->_handlers( \@subs );
 
     return $self;
 }
@@ -130,6 +147,24 @@ add_command_handlers
     }
 }
 
+sub
+add_handler
+{
+    my $self = shift;
+    my $srcs = $self->_handlers;
+    push @$srcs, @_;
+    $self->_handlers( $srcs );
+}
+
+sub
+add_source_handler
+{
+    my $self = shift;
+    my $srcs = $self->_sources;
+    push @$srcs, @_;
+    $self->sources( $srcs );
+}
+
 
 sub
 run
@@ -138,9 +173,6 @@ run
 
     my ($cmd,$method);
 
-    $self->ASHandler->debug( $self->debug );
-    $self->ASHandler->verbose( $self->verbose );
-
     $self->command( 'list' )
         if ! $self->command;
 
@@ -148,10 +180,16 @@ run
         if ! exists $self->_cmds->{$self->command};
 
     # Now initialise stuff
-    $self->_open_db() || die "Unable to open DB";
+    $self->preflight_check() || die "Unable to open DB";
 
     # and preflight for everybody else
-    $self->ASHandler->preflight_check();
+    foreach( @{$self->_handlers} )
+    {
+        # bounce std flags into handlers
+        $_->debug( $self->debug );
+        $_->verbose( $self->verbose );
+        $_->preflight_check;
+    }
 
     # and on with the meat
     $cmd = $self->_cmds->{$self->command};
@@ -164,6 +202,36 @@ run
 
 #################################################################
 #################################################################
+##
+## somewhat meta, but part of help eventuallyA
+
+sub
+command_list
+{
+    my $self = shift;
+    foreach my $cmd( sort keys %{$self->_cmds} )
+    {
+        print "Command $cmd\n";
+    }
+}
+
+
+#################################################################
+#################################################################
+##
+## And a service-like mode
+
+sub
+live_mode
+{
+    my $self = shift;
+}
+
+
+#################################################################
+#################################################################
+##
+## directly queue related stuff
 
 sub
 __ip_is_private
@@ -193,10 +261,10 @@ __pure_ip_family
 }
 
 sub
-_db_warn
+db_warn
 {
     my $self = shift;
-    print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr
+    print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n"
         if $self->dbh->errstr;
 }
 
@@ -282,7 +350,7 @@ DeleteIPEntriesForQueue
         ($ip, $pure, $family) = __pure_ip_family( $ip );
 
         $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $pure );
-        $self->_db_warn( "Unable to delete ip_entries( $queue, $pure ) " );
+        $self->db_warn( "Unable to delete ip_entries( $queue, $pure ) " );
     }
 
     return 1;
@@ -306,7 +374,7 @@ AddIPEntriesForQueue
                         values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
                     $queue, $pure, $ip, $family, $src, $comment );
 
-        $self->_db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
+        $self->db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
     }
 
     return 1;
@@ -330,8 +398,7 @@ _add_ip
                     values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
                 $queue, $pure, $ip, $family, $src, $comment );
 
-    print STDERR "Unable to insert ip_entries( $queue, $pure ) ". $self->dbh->errstr. "\n"
-        if $self->dbh->errstr;
+    $self->db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
 
     return $bulk ? 1 : $self->_fetch_pure_ip_queue( $pure, $queue );
 }
@@ -343,8 +410,7 @@ _count_q_family
     my $nm = shift;
     my $row = $self->dbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries where queue = ? group by ip_family",
                   'ip_family', undef, $nm );
-    print STDERR $self->dbh->errstr. "\n"
-        if $self->dbh->errstr;
+    $self->db_warn;
     return ( $row->{'4'}->{'count'}, $row->{'6'}->{'count'} );
 }
 
@@ -368,8 +434,7 @@ _fetch_all_queues
 {
     my $self = shift;
     my $rv = $self->dbh->selectall_arrayref( "SELECT * from queues order by queue", { Slice => {} } );
-    print STDERR $self->dbh->errstr
-       if $self->dbh->errstr;
+    $self->db_warn;
     return $rv;
 }
 
@@ -390,8 +455,7 @@ _ensure_queue
     $self->dbh->do( "insert into queues(queue, comment, queue_v4, queue_v6) values(?,?,?,?)
                     on conflict (queue) do nothing", undef,
                 $queue, $comment, $queue_v4, $queue_v6 );
-    print STDERR $self->dbh->errstr, "\n"
-        if $self->dbh->errstr;
+    $self->db_warn;
 
     my $rv = $self->fetch_queue( $queue );
 
@@ -400,7 +464,7 @@ _ensure_queue
 }
 
 sub
-_open_db
+preflight_check
 {
     my $self = shift;
 
@@ -429,16 +493,23 @@ _open_db
                                 );
         if ($dbh)
         {
+            # OK, now we know about it
+            $self->set( 'dbh', $dbh );
+
             $dbh->do( 'create table if not exists ip_entries(
                 queue text not null,
                 ip_addr text not null,
                 ip_orig text,
                 ip_family text,
                 ip_src text,
-                ip_comment text
+                ip_comment text,
+                last_hit integer
                 );' );
+            $self->db_warn;
             $dbh->do( 'create unique index if not exists queue_ip_idx on ip_entries( queue, ip_addr );' );
-            $dbh->do( 'create index if not exists queue_src_idx on ip_entries( queue, src );' );
+            $self->db_warn;
+            $dbh->do( 'create index if not exists queue_src_idx on ip_entries( queue, ip_src );' );
+            $self->db_warn;
 
             # we use the internal flag to indicate ASN controlled queues
             $dbh->do( 'create table if not exists queues(
@@ -450,7 +521,23 @@ _open_db
                 maxelem_v4 integer,
                 maxelem_v6 integer
                 );' );
+            $self->db_warn;
             $dbh->do( 'create unique index if not exists queue_idx on queues( queue );' );
+            $self->db_warn;
+
+            # input sources
+            $dbh->do( 'create table if not exists sources(
+                name text not null unique,
+                handler text not null unique,
+                file text,
+                source text,
+                comment text,
+                queue text,
+                active integer default 0
+                );' );
+            $self->db_warn;
+            $dbh->do( 'create unique index if not exists source_name_idx on sources( name );' );
+            $self->db_warn;
 
         }
         $self->set( 'dbh', $dbh );
@@ -458,142 +545,6 @@ _open_db
     return $dbh;
 }
 
-sub
-_bulkload_line
-{
-    my $self = shift;
-    my $line = shift;
-
-    my (@b,$ip,$l,$comment);
-
-    @b = split /\s+/, $line;
-
-    # ipset save
-    return 0 if $b[0] eq 'create';
-
-    # ipset save
-    if ( $b[0] eq 'add' )
-    {
-        # queuename followed by IP
-        # $b[2] = IP.
-        shift @b;
-        shift @b;
-    }
-    else
-    {
-        # assume ipt which is basically the same verb & queue 
-    }
-
-    if ( ! ( $l = App::IPSetMgr::Util::IP->new( $b[0] ) ) )
-    {
-        print STDERR "Ignoring <$b[0]> ". $App::IPSetMgr::Util::IP::Error. "\n";
-        return;
-    }
-    shift @b;
-    if ( $b[0] eq 'comment' )
-    {
-        # comment present, ought to cut from original line but pah!
-        shift @b;
-        $comment = join( ' ', @b );
-    }
-    else
-    {
-        $comment = '';
-    }
-
-    # Should now have everything
-    return $self->_add_ip( $self->queue, $l, $comment, '', 1 );
-}
-
-sub
-_bulkload_from_fh
-{
-    my $self = shift;
-    my $fh = shift;
-    my $progress = shift;
-
-    my($fname,$line,$cnt,$work,$rv,$pp,$pstr);
-
-    $pstr = [
-        "|\r",
-        "/\r",
-        "-\r",
-        "\\\r",
-        ];
-
-    $work = $cnt = 0;
-    $self->dbh->begin_work;
-    while( defined( $line = $fh->getline ) )
-    {
-        chomp($line);
-
-        # remove comments/empties
-        next if substr($line,0,1) eq '#';
-        next if ! length($line);
-
-        $rv = $self->_bulkload_line( $line );
-        $work += $rv;
-        $cnt  += $rv;
-        if ($work>1000) # ticks about right
-        {
-            $self->dbh->commit;
-            $self->dbh->begin_work;
-            $work = 0;
-            if ($progress)
-            {
-                print STDERR $pstr->[$pp++];
-                $pp &= 0x03;
-            }
-        }
-    };
-    $self->dbh->commit;
-    return $cnt;
-}
-
-sub
-_bulkload_named_file
-{
-    my $self = shift;
-    my($fname,$fh,$cnt);
-
-    foreach $fname( @_ )
-    {
-        die "File does not exist - $fname"
-            if ! -f $fname;
-
-        $fh = IO::File->new( $fname, 'r' );
-
-        die "Unable to open file $fname"
-            if ! $fh;
-
-        print STDERR "Loading $fname\n";
-        $cnt = $self->_bulkload_from_fh( $fh, -t \*STDERR );
-        print STDERR "Loaded $cnt entries\n";
-
-        $fh->close;
-    }
-}
-
-sub
-_bulkload_files
-{
-    my $self = shift;
-    my($fname,$fh,$fmt,$line,$loaded);
-    foreach $fname( @_ )
-    {
-        if ( $fname eq '-' )
-        {
-            # stdin load
-            print STDERR "Loading from STDIN";
-            my $cnt = $self->_bulkload_from_fh( \*STDIN, -t \*STDERR );
-            print STDERR "Loaded $cnt entries\n";
-        }
-        else
-        {
-            $self->_bulkload_named_file( $fname );
-        }
-    }
-}
 
 sub
 _fetch_queue_ip_entries
@@ -619,7 +570,7 @@ _fetch_queue_ip_entries
         { Slice => {} }, $queue, $family );
     my $elapsed = tv_interval ( $t0, [gettimeofday]);
     print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
-    $self->_db_warn;
+    $self->db_warn;
     return scalar(@$rows) ? $rows : undef;
 }
 
@@ -774,25 +725,6 @@ addqueue
 }
 
 sub
-bulkload
-{
-    my $self = shift;
-
-    my $rv = $self->require_valid_queue;
-
-    die "format must be ipset or ipt"
-        if $self->format ne 'ipset' && $self->format ne 'ipt';
-
-    $self->_bulkload_files( $self->filename )
-        if $self->filename;
-
-    $self->_bulkload_files( @_ )
-        if scalar(@_);
-
-    return 0;
-}
-
-sub
 apply_queues
 {
     my $self = shift;
@@ -821,6 +753,101 @@ apply_queues
     }
 
     return 0;
+}
+
+#################################################################
+#################################################################
+
+sub
+_fetch_source_by_name
+{
+    my $self = shift;
+    my $nm = shift;
+    my $require = shift;
+
+    my $rv = $self->dbh->selectrow_hashref( "select * from sources where name = ?",
+                                              { Slice => {} }, $nm
+                                          );
+    $self->db_warn;
+    $rv = App::IPSetMgr::Source->new( 'main', $self, $rv )
+        if $rv;
+    print Dumper( $rv );
+    return $rv;
+}
+
+sub
+_fetch_all_sources
+{
+    my $self = shift;
+    my $rv = $self->dbh->selectall_arrayref( "SELECT * from sources order by name", { Slice => {} } );
+    $self->db_warn;
+    return $rv;
+}
+
+
+sub
+define_source
+{
+    my $self = shift;
+
+    # 
+    my ($src,$name,$queue,$handler,$params);
+
+    # name must not already exist
+    $name = $self->name;
+    die "Source named $name already exists\n"
+        if $src = $self->_fetch_source_by_name( $name );
+
+    # if queue is named it must exist
+    $self->require_valid_queue
+        if $self->queue;
+
+    $self->dbh->do( "insert into sources(name,handler,source,comment,queue,active) values(?,?,?,?,?,false)", {},
+        $name, $self->handler, $self->source, $self->comment, $self->queue );
+    $self->db_warn;
+
+    print STDERR "Source $name has been created, inactive\n";
+    return 0;
+}
+
+sub
+__active_string
+{
+    return ($_[0] ? 'active':'inactive');
+}
+
+sub
+_set_source_active
+{
+    my $self = shift;
+    my $v = shift;
+
+    my ($name,$src);
+
+    # name must not already exist
+    $name = $self->name;
+    die "Source named $name does not exist\n"
+        if ! ( $src = $self->_fetch_source_by_name( $name ) );
+
+    $self->dbh->do( "update sources set active = ? where name = ?", {}, $v, $name );
+    $self->db_warn;
+
+    print STDERR "Source $name is now ", __active_string($v), "\n";
+    return 0;
+}
+
+sub enable_source  { my $self = shift; return $self->_set_source_active( 1 ); }
+sub disable_source { my $self = shift; return $self->_set_source_active( 0 ); }
+
+sub
+list_sources
+{
+    my $self = shift;
+    my $sources = $self->_fetch_all_sources;
+    map {
+        print "$_->{'name'}  $_->{'handler'}  $_->{'source'}  $_->{'comment'}  ",
+            __active_string($_->{'active'}), "\n";
+    } @$sources;
 }
 
 #################################################################
