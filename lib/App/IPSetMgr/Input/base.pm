@@ -72,6 +72,26 @@ print
 }
 
 sub
+fail
+{
+    my $self = shift;
+    my $fail = shift;
+    $self->print( @_ );
+    exit $fail;
+}
+
+
+sub
+Dump
+{
+    my $self = shift;
+    my $d = Data::Dumper->new([$self], ['Input']);
+    $d->Indent( 2 );
+    $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
+    return $d->Dump;
+}
+
+sub
 clean_ip
 {
     my $self = shift;
@@ -93,13 +113,10 @@ parse_line
 }
 
 sub
-action_ip
+action_ips
 {
     my $self = shift;
-    my $ip = shift;
-    my $comment = shift || $self->comment;
-    my $src = shift || $self->src;
-    $self->queue->add_ip_entry( $ip, $comment, $src );
+    $self->main->AddIPEntriesForQueue( $self->queue, $self->comment, $self->src, @_ );
 }
 
 sub
@@ -108,12 +125,14 @@ poll
     my $self = shift;
     # Example, probably want additional filtering on this
     my ($line,$ip);
+    print STDERR "In poll\n";
     if ($self->_fh)
     {
         # either a File::Watch like object, or a file handle in nonblocking
         while( defined( $line = $self->_fh->getline ) )
         {
-            $self->action_ip( $ip )
+            print STDERR "got line $line\n";
+            $self->action_ips( $ip )
                 if $ip = $self->parse_line( $line );
         }
     }

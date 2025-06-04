@@ -46,6 +46,8 @@ new
     return undef
         if ! $self->main;
 
+    #print Dumper($self);
+
     return $self;
 }
 
@@ -54,8 +56,18 @@ preflight_check
 {
     my $self = shift;
 
+    # check we have minimum number of parameters for this
+    $self->fail( 1, "Input file not defined" )
+        if ! $self->filename;
+    $self->fail( 1, "Output queue not defined" )
+        if ! $self->queue;
+
     # Open files and prepare for action
     $self->_fh( File::Watch->new( 'filename' => $self->filename, 'filter' => $self->filter ) );
+
+    print STDERR $self->Dump;
+
+    return 1;
 }
 
 

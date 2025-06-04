@@ -20,9 +20,13 @@ $App::IPSetMgr::Core::VERSION = '1.0';
 use Getopt::Object;
 use base qw(Getopt::Object);
 
+use Class::Accessorize::Common;
+use Proc::Simple::Loop;
+
 use App::IPSetMgr::Util::IP;
 use App::IPSetMgr::Apply;
 use App::IPSetMgr::Apply::IPSet;
+use App::IPSetMgr::Source;
 
 use Module::Pluggable
     search_path => 'App::IPSetMgr::Commands',
@@ -31,7 +35,16 @@ use Module::Pluggable
     instantiate => 'new',
     ;
 
+use Module::Pluggable
+    search_path => 'App::IPSetMgr::Input',
+    sub_name => '_inpmods',
+    except => ['App::IPSetMgr::Input::base'],
+    require => 1,
+    ;
+
 use Pod::Usage;
+
+use JSON;
 
 use DBI;
 
@@ -89,18 +102,30 @@ new
             'comment=s'         => '',
             'source=s'          => '',
 
-            'handler'           => undef,
-            'name'              => undef,
+            'handler=s'         => undef,
+            'name=s'            => undef,
+
+            'params=s'          => undef,
+
+            'poll_period|poll-period=i'        => 5,
 
         );
     $self->AddValues( {
         'dbh'           => undef,
+
+        'loop'          => undef,
 
         '_handlers'     => [],
 
         '_cmds'         => {},
 
         '_sources'      => [],
+
+        '_inputs'       => {},
+
+        '_live'         => [],
+
+        '_queues'       => {},
 
         } );
 
@@ -119,13 +144,46 @@ new
             'disable'   => 'disable_source',
             'sources'   => 'list_sources',
 
+            'live'      => 'live_mode',
+
             } );
 
     # Fetch all additional commands
     my @subs = $self->_subcmds( 'main' => $self );
     $self->_handlers( \@subs );
 
+    # Fetch all input source handlers
+    my (@inps,$inp,$bn,%ihash);
+    foreach $inp( $self->_inpmods )
+    {
+        #print STDERR "Input found $inp\n";
+        $bn = $inp;
+        $bn =~ s/.*://;
+        $ihash{$inp} = $inp;
+        $ihash{$bn} = $inp;
+    }
+    $self->_inputs( \%ihash );
+
+    #print STDERR Dumper( \%ihash );
+
     return $self;
+}
+
+sub
+print
+{
+    my $self = shift;
+    print join( '', @_ ), "\n";
+}
+
+
+sub
+_known_input_handler
+{
+    my $self = shift;
+    my $nm = shift;
+    #print STDERR "_known_input_handler: ",Dumper( $self->_inputs );
+    return $self->_inputs->{$nm} || undef;
 }
 
 
@@ -225,7 +283,77 @@ sub
 live_mode
 {
     my $self = shift;
+
+    my ($sources, @handlers, $input, $class, $source);
+
+    # fetch queue drivers for all queues
+
+    ## Read all active sources as objects
+    $sources = $self->_fetch_all_sources( 1, 1 );
+    #print Dumper($sources);
+
+    ## instantiate
+    foreach $source( @$sources )
+    {
+        $class = $source->handler;
+        $input = $class->new(
+                'main'          => $self,
+                'source'        => $source,
+
+                # let the hash in
+                $source->params,
+
+                # after the source params, so they only provide default
+                'debug'         => $self->debug,
+                'verbose'       => $self->verbose,
+            );
+
+        # And preflight it
+        $input->preflight_check;
+        push @handlers, $input;
+    }
+
+    $self->_live( \@handlers );
+
+    local $| = 1;
+    $self->loop( Proc::Simple::Loop->new( 'poll_period', $self->poll_period ) );
+
+    # Setup signal handlers
+    $App::IPSetMgr::interrupt = 0;
+    $SIG{TERM} = \&_catch_sig;
+    $SIG{INT} = \&_catch_sig;
+
+    $self->loop->run( \&live_loop, $self );
+
+    $self->print( "completing shutdown" );
+
+    return;
 }
+
+sub
+_catch_sig
+{
+    $App::IPSetMgr::interrupt++;
+}
+
+
+sub
+live_loop
+{
+    my $self = shift;
+    $self->loop->stop()
+        if $App::IPSetMgr::interrupt;
+
+    foreach my $handler( @{$self->_live} )
+    {
+        $handler->poll;
+        last if $App::IPSetMgr::interrupt;
+    }
+    $self->loop->stop()
+        if $App::IPSetMgr::interrupt;
+}
+
+
 
 
 #################################################################
@@ -264,8 +392,11 @@ sub
 db_warn
 {
     my $self = shift;
-    print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n"
-        if $self->dbh->errstr;
+    if ( $self->dbh->errstr )
+    {
+        print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n";
+        die if $_[1];
+    }
 }
 
 
@@ -425,7 +556,7 @@ fetch_queue
                                           );
     # Add stats ?
     ( $rv->{'count_v4'}, $rv->{'count_v6'} ) = $self->_count_q_family( $nm );
-    print Dumper( $rv );
+    #    print Dumper( $rv );
     return $rv;
 }
 
@@ -533,6 +664,7 @@ preflight_check
                 source text,
                 comment text,
                 queue text,
+                params_j text,
                 active integer default 0
                 );' );
             $self->db_warn;
@@ -652,21 +784,13 @@ _apply_these_queues
                         'maxsize' => $queue->{'count_v6'} || 0,
                         'explicit_max' => $queue->{'maxelem_v6'} || 0,
                         );
-        print STDERR Dumper( $apply6 );
+        #print STDERR Dumper( $apply6 );
         $apply6->start_new_set;
         $self->_apply_queue_family( $queue, '6', $apply6 );
         $apply6->finish_new_set;
         undef $apply6;
 
     }
-}
-
-sub
-livefeed
-{
-    my $self = shift;
-    my $nm = shift;
-    my $queue = $self->fetch_queue( $nm, 1 );
 }
 
 
@@ -759,6 +883,39 @@ apply_queues
 #################################################################
 
 sub
+_source_params_decode
+{
+    my $self = shift;
+    my $params = shift || '{}';
+
+    my ($json,$rv);
+    # We have a text field that should be JSON.
+    # convert to perl or return undef
+    #
+    $json = JSON->new;
+    $json->relaxed(1);
+
+    die "Params are not JSON formatted\n"
+        if ! ( $rv = $json->decode( $params ) );
+
+    return $rv;
+}
+
+sub
+_source_as_object
+{
+    my $self = shift;
+    my $row = shift;
+    return App::IPSetMgr::Source->new( 'main', $self,
+                'params', $self->_source_params_decode( $row->{'params_j'} ),
+                $row,
+                # defaults if not set in params
+                'debug'         => $self->debug,
+                'verbose'       => $self->verbose,
+            );
+}
+
+sub
 _fetch_source_by_name
 {
     my $self = shift;
@@ -769,9 +926,8 @@ _fetch_source_by_name
                                               { Slice => {} }, $nm
                                           );
     $self->db_warn;
-    $rv = App::IPSetMgr::Source->new( 'main', $self, $rv )
+    $rv = $self->_source_as_object( $rv )
         if $rv;
-    print Dumper( $rv );
     return $rv;
 }
 
@@ -779,8 +935,14 @@ sub
 _fetch_all_sources
 {
     my $self = shift;
-    my $rv = $self->dbh->selectall_arrayref( "SELECT * from sources order by name", { Slice => {} } );
+    my ($rv);
+    $rv = $_[0]
+        ? $self->dbh->selectall_arrayref( "SELECT * from sources where active > 0 order by name", { Slice => {} } )
+        : $self->dbh->selectall_arrayref( "SELECT * from sources order by name", { Slice => {} } )
+        ;
     $self->db_warn;
+    @$rv = map { $self->_source_as_object( $_ ); } @$rv
+        if $_[1];
     return $rv;
 }
 
@@ -791,20 +953,52 @@ define_source
     my $self = shift;
 
     # 
-    my ($src,$name,$queue,$handler,$params);
+    my ($src,$name,$queue,$handler,$params,$params_j,$json);
+
+    $json = JSON->new;
+    $json->relaxed(1);
 
     # name must not already exist
     $name = $self->name;
     die "Source named $name already exists\n"
-        if $src = $self->_fetch_source_by_name( $name );
+        if ( $src = $self->_fetch_source_by_name( $name ) );
 
     # if queue is named it must exist
     $self->require_valid_queue
         if $self->queue;
 
-    $self->dbh->do( "insert into sources(name,handler,source,comment,queue,active) values(?,?,?,?,?,false)", {},
-        $name, $self->handler, $self->source, $self->comment, $self->queue );
-    $self->db_warn;
+    $handler = $self->handler;
+    die "Input handler not defined\n"
+        if ! $self->handler;
+    # Is it known ?
+    die "Unknown input handler - ". $self->handler
+        if ! ( $handler = $self->_known_input_handler( $self->handler ) );
+
+    # Need validated params
+    $params_j = $self->params;
+    # and does it convert to perl ?
+    $params = $self->_source_params_decode( $params_j ); # dies if valid
+
+    # For convenience we will overlay all unset
+    $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,
+        {
+        'name'          => $name,
+        'handler'       => $handler,
+        'source'        => $self->source,
+        'comment'       => $self->comment,
+        'queue'         => $self->queue,
+        'filename'      => $self->filename,
+        } );
+
+    #print STDERR "Params is now ", Dumper( $params );
+    $params_j = $json->encode( $params );
+    #print STDERR "Params as json $params_j\n";
+
+    $self->dbh->do( "insert into sources(name,handler,source,comment,queue,params_j,active) values(?,?,?,?,?,?,false)", {},
+                        $name, $handler, $self->source,
+                        $self->comment, $self->queue,
+                        $params_j );
+    $self->db_warn( "define source failed ", 1 );
 
     print STDERR "Source $name has been created, inactive\n";
     return 0;
