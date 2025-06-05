@@ -607,6 +607,10 @@ asnload
         print STDERR "File $file does not exist\n";
         return undef;
     }
+    # look into using /usr/share/perl5/IO/Uncompress/AnyUncompress.pm
+    # perl-IO-Compress
+    #         my $z = new IO::Uncompress::AnyUncompress $input [OPTS]
+    #         or die "IO::Uncompress::AnyUncompress failed: $AnyUncompressError\n";
     if ( ! ( $fh = IO::File->new( $file ) ) )
     {
         print STDERR "Unable to open file $file\n";
@@ -875,12 +879,12 @@ asnqentry
     $queue = $self->require_valid_queue;
 
     die "No ASN provided either as --asn XXXX or parameters\n"
-        if ! $self->_asn && ! scalar(@_);
+        if ! defined $self->_asn && ! scalar(@_);
 
     $rv = 1;
 
     $rv &&= $self->_asnqentry( $queue, $self->_asn )
-        if $self->_asn;
+        if defined $self->_asn;
 
     $rv &&= $self->_asnqentry( $queue, @_ )
         if scalar( @_ );
