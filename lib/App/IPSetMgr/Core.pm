@@ -231,6 +231,9 @@ run
 
     my ($cmd,$method);
 
+    $self->command( 'apply' )
+        if ! $self->command && $self->apply;
+
     $self->command( 'list' )
         if ! $self->command;
 
@@ -261,7 +264,7 @@ run
 #################################################################
 #################################################################
 ##
-## somewhat meta, but part of help eventuallyA
+## somewhat meta, but part of help eventually
 
 sub
 command_list
@@ -599,11 +602,12 @@ preflight_check
 {
     my $self = shift;
 
-    my $dbh;
+    # just in case it was already set
+    my $dbh = $self->dbh;
 
-    if ( ! $self->dbh )
+    if ( $dbh )
     {
-        if ( ! -f $self->database && ! $self->init )
+        if ( ! -f $self->database )
         {
             my $dir = dirname($self->database);
             my $gotdir = ( -d $dir );
@@ -671,6 +675,11 @@ preflight_check
             $dbh->do( 'create unique index if not exists source_name_idx on sources( name );' );
             $self->db_warn;
 
+        }
+        else
+        {
+            $self->print( "Unable to open database - ", $DBI::errstr );
+            exit 1;
         }
         $self->set( 'dbh', $dbh );
     }
