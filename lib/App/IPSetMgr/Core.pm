@@ -605,7 +605,7 @@ preflight_check
     # just in case it was already set
     my $dbh = $self->dbh;
 
-    if ( $dbh )
+    if ( ! $dbh )
     {
         if ( ! -f $self->database )
         {
