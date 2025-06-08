@@ -387,6 +387,8 @@ __pure_ip_family
     my $l = ref($ip) ? $ip : App::IPSetMgr::Util::IP->new( $ip );
 
     #print Dumper($l);
+    print STDERR "IP: $ip - $l\n"
+    if ! $l;
 
     return ( $l->ip, $l->broadcast, $l->family );
 }
@@ -481,6 +483,8 @@ DeleteIPEntriesForQueue
 
     foreach my $ip( @_ )
     {
+        print STDERR "Failed inputs ", Dumper(@_)
+            if ! $ip;
         ($ip, $pure, $family) = __pure_ip_family( $ip );
 
         $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $pure );
@@ -961,7 +965,7 @@ define_source
 {
     my $self = shift;
 
-    # 
+    #
     my ($src,$name,$queue,$handler,$params,$params_j,$json);
 
     $json = JSON->new;

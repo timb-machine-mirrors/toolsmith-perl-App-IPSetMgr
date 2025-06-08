@@ -24,6 +24,7 @@ use base qw(App::IPSetMgr::Commands::base);
 use File::Basename;
 use IO::File;
 
+use Net::IP;
 use Net::CIDR ':all';
 
 use Data::Dumper;
@@ -212,7 +213,7 @@ ensure_db
     $dbh->do( 'create unique index if not exists asn_q_entry_idx on asn_q_entry( asn, queue );' );
     $self->db_warn;
 
-    # TODO: define tables to allow blocking of 
+    # TODO: define tables to allow blocking of
     #
     #  * a given range block of an asn
     #    addition requires the asn range exists or the subnet is in the asn
@@ -370,6 +371,44 @@ _select_all_asn
 }
 
 sub
+_upsert_asn_cidr
+{
+    my $self = shift;
+    my $bid = shift;
+    my $asn = shift;
+
+    my ($cp,$ip);
+
+    foreach $ip( @_ )
+    {
+        $cp = new Net::IP( $ip );
+        if ( $cp )
+        {
+            $self->upsert_asn_range( $bid, $cp->ip, $cp->last_ip, $asn, 0 );
+        }
+        else
+        {
+            print STDERR "Cannot parse cidr $ip\n";
+        }
+    }
+    return undef;
+}
+
+sub
+__new_ip_and_type
+{
+    my $ip = shift;
+    my ($lip,$ltt,$lt);
+
+    $lip = new Net::IP( $ip );
+    $ltt = $lip->iptype();
+
+    $lt = (($ltt ne 'PUBLIC') && ($ltt ne 'GLOBAL-UNICAST')) ? 1:0;
+
+    return ($lip,$ltt,$lt);
+}
+
+sub
 upsert_asn_range
 {
     my $self = shift;
@@ -379,7 +418,73 @@ upsert_asn_range
     my $asn = shift;
     my $fetch = shift || 0;
 
-    my $rv;
+    my ($rv,$lt,$ut,$lip,$uip,$ltt,$utt);
+
+    ## Current source mixes types to produce larger ranges
+    ## To simplify we will use the following rules.
+    ##
+    ## * if the lower and upper are both PUBLIC we use this.
+    ## * if neither the lower or upper are PUBLIC we ignore this
+    ## * on a mixture of PUBLIC and something else we convert
+    ##   to CIDRs and then evaluate each range by the same rules.
+    ##
+    ## Of course, IPV6 doesn't have anything as clean as PUBLIC
+    ## but instead likes "GLOBAL-UNICAST', so we use a generator
+    ## function to handle any checks to single source
+
+    ($lip,$ltt,$lt) = __new_ip_and_type( $lower_ip );
+    ($uip,$utt,$ut) = __new_ip_and_type( $upper_ip );
+
+    if ( $lt || $ut )
+    {
+        # Some discrepancy, dig deeper
+
+        if ( $lt && $ut )
+        {
+            print STDERR "Ignoring $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n";
+            return undef;
+        }
+        # No PUBLIC at all, quietly ignore
+        return undef
+            if $lt && $ut;
+
+        # Mixture
+        print STDERR "Investigating $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n";
+
+        my ($basecidr,$slip,$ulip,@l,$c,$cp);
+
+        # so, a mix, so split and recurse
+        @l = Net::CIDR::range2cidr( $lower_ip. '-'. $upper_ip );
+
+        # But if there is only one, we have to manually split and recurse
+        if ( scalar( @l ) < 2 )
+        {
+            # split the range by using a larger mask
+            if ( ! ($basecidr = new Net::IP( $l[0] )) )
+            {
+                print STDERR "Could not cidr $l[0]\n";
+                return undef;
+            }
+
+            #$slip = new Net::IP( $basecidr->ip. '/'. ( $basecidr->mask + 1 ) );
+            #$ulip = new Net::IP( $basecidr->last_ip. '/'. ( $basecidr->mask + 1 ) );
+
+            #$self->upsert_asn_range( $bid, $slip->ip, $slip->last_ip, $asn, 0 );
+            #$self->upsert_asn_range( $bid, $ulip->ip, $ulip->last_ip, $asn, 0 );
+
+            $self->_upsert_asn_cidr( $bid, $asn,
+                                $basecidr->ip. '/'. ( $basecidr->mask + 1 ),
+                                $basecidr->last_ip. '/'. ( $basecidr->mask + 1 ) );
+            print STDERR "Split range to larger mask\n";
+        }
+        else
+        {
+            # normal stuff
+            $self->_upsert_asn_cidr( $bid, $asn, @l );
+            print STDERR "Split range to cidr set\n";
+        }
+        return undef;
+    }
 
     # cannot use returning clause as primary system only has v3.34 (needs to be v.3.35.0)
     #my $rv = $self->asndbh->selectrow_hashref( "insert into asn_range(batch,lower_ip,upper_ip,asn) values(?,?,?,?)
@@ -536,10 +641,24 @@ _add_asn_q_entry_ip_entries
     my $ranges = shift || $self->_ranges_for_asn( $asn );
 
     # add all the queue entries for these ranges
-    foreach my $range( @$ranges )
+    if ( $asn )
     {
-        $self->main->AddIPEntriesForQueue( $queue, '', '',
-                 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
+        foreach my $range( @$ranges )
+        {
+            $self->main->AddIPEntriesForQueue( $queue, '', '',
+                     Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
+        }
+    }
+    else
+    {
+        # Special version for ASN == 0 (Non-routed)
+        # filter out all rfc1918 addresses
+        foreach my $range( @$ranges )
+        {
+            $self->main->AddIPEntriesForQueue( $queue, '', '',
+                    map { __ip_is_private( $_ ) ? () : $_ }
+                        Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
+        }
     }
     return;
 }
@@ -581,10 +700,25 @@ apply_all_asn_queue
     }
 }
 
+sub
+__ip_is_private
+{
+    my $ip = shift;
+    return (   $ip =~ m/^10\./
+            or $ip =~ m/^172\.(1[6789]|2[0-9]|3[01])\./
+            or $ip =~ m/^192\.168/
+            or $ip =~ m/^169\.254/
+            or $ip =~ m/^127\./
+            or $ip =~ m/^::/
+            or $ip =~ m/^fe[0-9a-f]0::/
+            or $ip =~ m/^ff[0-9a-f][0-9a-f]::/
+           );
+}
+
 
 ## bulkload an ASN file.
 ## format of file is assumed to be a tab-sep
-## 
+##
 ## * lower_ip
 ## * upper_ip
 ## * AS
@@ -592,7 +726,7 @@ apply_all_asn_queue
 ## * description
 
 sub
-asnload
+_asnfileload
 {
     my $self = shift;
 
@@ -624,7 +758,11 @@ asnload
     while( defined ( $line = $fh->getline ) )
     {
         chomp $line;
-        ($lower,$upper,$asn,$cc,$desc) = split /\t/, $line;
+        ($lower,$upper,$asn,$cc,$desc) = split /\s+/, $line, 5;
+
+
+        print STDERR "range: $lower $upper\n";
+
 
         # Filter out rfc1918 addresses
 #                if ( ip_is_private( $lower )
@@ -640,19 +778,38 @@ asnload
         # ensure we know about this asn this load
         $self->know_asn( $allasn, $bid, $asn, $cc, $desc, '' );
 
-        $row = $self->upsert_asn_range( $bid, $lower, $upper, $asn );
+        $self->upsert_asn_range( $bid, $lower, $upper, $asn, 0 );
 
     }
     $fh->close;
+
+    return 1;
+}
+
+sub
+asnload
+{
+    my $self = shift;
+
+    my ( $file,$fh, $bid,$line,$allasn,$allasnblock,
+        $retired, $row, $lower,$upper,$asn,$cc,$desc);
+
+
+    $self->_asnfileload
+        || return undef;
 
     ## Now deal with the consequences of this load
     #
     # * If an AS has gone, all blocks for that AS must go
     #
+    print STDERR "Old ASN cleanup - begins\n";
     $self->_asncleanup( $bid );
+    print STDERR "Old ASN cleanup - completes\n";
 
     # And now for simplicity we regenerate everything
+    print STDERR "Regenerate all queue entries for ASN entries - begins\n";
     $self->_regenerate_all_asn_entry_queue;
+    print STDERR "Regenerate all queue entries for ASN entries - completes\n";
 
     # and reapply ???
     $self->apply_all_asn_queue
@@ -786,7 +943,7 @@ _asnadd
     $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
     print Dumper( $asnblock );
 
-    # create asn_q_entry row 
+    # create asn_q_entry row
     $self->_add_asn_q_entry_ip_entries( $asninfo->{'asn'}, $queueinfo->{'queue'} );
 
     $self->main->_apply_these_queues( $queueinfo->{'queue'} )
@@ -815,13 +972,13 @@ _asnremove
     $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
     print Dumper( $asnblock );
 
-    # create asn_q_entry row 
+    # create asn_q_entry row
     $self->_remove_asn_q_entry_ip_entries( $asninfo->{'asn'}, $queueinfo->{'queue'} );
 
     $self->main->_apply_these_queues( $queueinfo->{'queue'} )
         if $self->apply;
 
-    
+
 }
 
 sub
@@ -979,7 +1136,7 @@ used in a queue. This is helpful as the current ASN data source places these ran
 in ASN 0, marked as "Not routed".  Whilst correctly configured border gateways
 would use this information to ensure private space was not routed to the
 outside world this status is not appropriate within the border. To avoid problems
-there 
+there
 
     ipsetmgr --command asnq1918 --queue q_asn_xcpt_1918
 
