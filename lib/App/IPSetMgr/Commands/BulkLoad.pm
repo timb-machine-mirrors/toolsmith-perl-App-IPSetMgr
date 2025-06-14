@@ -38,7 +38,11 @@ new
     my $protoverse = shift;
     my $class      = ref($protoverse) || $protoverse;
 
-    my $self = $class->SUPER::new( shift || {}, @_ );
+    my $self = $class->SUPER::new( shift || {},
+                @_,
+
+                '_set'   => undef,
+            );
 
     return undef
         if ! $self->main;
@@ -57,8 +61,10 @@ new
 ##
 
 
+sub die { my $self = shift; return $self->main->die(@_); }
 sub format { my $self = shift; return $self->main->format(@_); }
-sub flush_ip_entries_for_queue { my $self = shift; return $self->main->flush_ip_entries_for_queue(@_); }
+sub source { my $self = shift; return $self->main->source(@_); }
+
 sub _add_ip { my $self = shift; return $self->main->_add_ip(@_); }
 sub db_warn { my $self = shift; return $self->main->db_warn(@_); }
 
@@ -117,7 +123,7 @@ _bulkload_line
     }
 
     # Should now have everything
-    return $self->_add_ip( $self->queue, $l, $comment, '', 1 );
+    return $self->_set->AddIPEntriesForQueue( $comment, $self->source || '', $l );
 }
 
 sub
@@ -173,16 +179,16 @@ _bulkload_named_file
 
     foreach $fname( @_ )
     {
-        die "File does not exist - $fname"
+        $self->die( "File does not exist - $fname" )
             if ! -f $fname;
 
         $fh = IO::File->new( $fname, 'r' );
 
-        die "Unable to open file $fname"
+        $self->die( "Unable to open file $fname" )
             if ! $fh;
 
         print STDERR "Loading $fname\n";
-        $cnt = $self->_bulkload_from_fh( $fh, -t \*STDERR );
+        $cnt = $self->_bulkload_from_fh( $fh, $self->interactive );
         print STDERR "Loaded $cnt entries\n";
 
         $fh->close;
@@ -200,7 +206,7 @@ _bulkload_files
         {
             # stdin load
             print STDERR "Loading from STDIN";
-            my $cnt = $self->_bulkload_from_fh( \*STDIN, -t \*STDERR );
+            my $cnt = $self->_bulkload_from_fh( \*STDIN, $self->interactive );
             print STDERR "Loaded $cnt entries\n";
         }
         else
@@ -215,9 +221,9 @@ bulkload
 {
     my $self = shift;
 
-    my $rv = $self->require_valid_queue;
+    $self->_set( $self->require_valid_setname );
 
-    die "format must be ipset or ipt"
+    $self->die( "format must be ipset or ipt" )
         if $self->format ne 'ipset' && $self->format ne 'ipt';
 
     $self->_bulkload_files( $self->filename )

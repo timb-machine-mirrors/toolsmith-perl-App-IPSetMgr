@@ -110,6 +110,7 @@ new
 ##
 
 
+sub die { my $self = shift; return $self->main->die(@_); }
 sub flush_ip_entries_for_queue { my $self = shift; return $self->main->flush_ip_entries_for_queue(@_); }
 
 
@@ -131,7 +132,7 @@ preflight_check
         #
         if ( ( $asn !~ m/^(asn?)?(\d+)/i ) )
         {
-            die "ASN must be supplied as AS12345 or 12345\n";
+            $self->die( "ASN must be supplied as AS12345 or 12345\n" );
         }
         $self->_asn( $2 );
     }
@@ -605,10 +606,12 @@ _flush_all_asn_entry_queue
 {
     my $self = shift;
 
+    # Fetch all queues we place asn blocks into
     my $blkq = $self->_fetch_all_asn_entry_queue(@_);
 
     foreach( @$blkq )
     {
+	# Flush all entries for this queue
         $self->flush_ip_entries_for_queue( $_->{'queue'} );
     }
     return;
@@ -641,24 +644,10 @@ _add_asn_q_entry_ip_entries
     my $ranges = shift || $self->_ranges_for_asn( $asn );
 
     # add all the queue entries for these ranges
-    if ( $asn )
+    foreach my $range( @$ranges )
     {
-        foreach my $range( @$ranges )
-        {
-            $self->main->AddIPEntriesForQueue( $queue, '', '',
-                     Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
-        }
-    }
-    else
-    {
-        # Special version for ASN == 0 (Non-routed)
-        # filter out all rfc1918 addresses
-        foreach my $range( @$ranges )
-        {
-            $self->main->AddIPEntriesForQueue( $queue, '', '',
-                    map { __ip_is_private( $_ ) ? () : $_ }
-                        Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
-        }
+	$self->main->AddIPEntriesForQueue( $queue, '', '',
+		 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     return;
 }
@@ -759,21 +748,6 @@ _asnfileload
     {
         chomp $line;
         ($lower,$upper,$asn,$cc,$desc) = split /\s+/, $line, 5;
-
-
-        print STDERR "range: $lower $upper\n";
-
-
-        # Filter out rfc1918 addresses
-#                if ( ip_is_private( $lower )
-#                   )
-#               {
-#                   # What about if the upper isn't?
-#                   # or the upper is and the lower isn't ?
-#                   print "Skipping $line\n"
-#                       if $self->verbose;
-#                   next;
-#               }
 
         # ensure we know about this asn this load
         $self->know_asn( $allasn, $bid, $asn, $cc, $desc, '' );
@@ -927,7 +901,7 @@ _asnadd
 
     if ($asnblock)
     {
-        die "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " already exists\n";
+        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " already exists\n" );
     }
 
     # we don't return anything from this insert, so ...
@@ -937,7 +911,7 @@ _asnadd
 
     if (!$asnblock)
     {
-        die "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " failed\n";
+        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " failed\n" );
     }
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
@@ -965,7 +939,7 @@ _asnremove
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
 
-    die "No queue entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. "\n"
+    $self->die( "No queue entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. "\n" )
         if ! $asnblock;
 
     # create internal queue if not exists
@@ -995,7 +969,7 @@ _asnqentry
     {
         # verify asn
         $asninfo = $self->_fetch_asn( $asn );
-        die "No asn $asn found\n"
+        $self->die( "No asn $asn found\n" )
             if !$asninfo;
 
         print Dumper($asninfo);
@@ -1033,9 +1007,9 @@ asnqentry
     # we require an asn and a queue name
     my ($asninfo,$queue,$rv);
 
-    $queue = $self->require_valid_queue;
+    $queue = $self->require_valid_setname;
 
-    die "No ASN provided either as --asn XXXX or parameters\n"
+    $self->die( "No ASN provided either as --asn XXXX or parameters\n" )
         if ! defined $self->_asn && ! scalar(@_);
 
     $rv = 1;

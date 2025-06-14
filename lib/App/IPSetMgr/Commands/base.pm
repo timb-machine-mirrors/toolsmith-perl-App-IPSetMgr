@@ -48,8 +48,6 @@ new
     return undef
         if ! $self->main;
 
-#    $self->main->AddOptions( {} );
-
 #   # And install command handled
 #   $self->main->add_command_handlers( $self,
 #       {
@@ -64,17 +62,28 @@ new
 ##
 ## Some elements are always retrieved from the parent
 
+sub interactive { my $self = shift; return $self->main->interactive(@_); }
 sub dbh         { my $self = shift; return $self->main->dbh(@_); }
 sub filename    { my $self = shift; return $self->main->filename(@_); }
 sub queue       { my $self = shift; return $self->main->queue(@_); }
 sub remove      { my $self = shift; return $self->main->remove(@_); }
 sub apply       { my $self = shift; return $self->main->apply(@_); }
 sub fetch_queue { my $self = shift; return $self->main->fetch_queue(@_); }
-sub require_valid_queue { my $self = shift; return $self->main->require_valid_queue(@_); }
+sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
 
 
 #################################################################
 #################################################################
+
+sub
+Dump
+{
+    my $self = shift;
+    my $d = Data::Dumper->new([$self], ['Input']);
+    $d->Indent( 2 );
+    $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
+    return $d->Dump;
+}
 
 sub
 preflight_check

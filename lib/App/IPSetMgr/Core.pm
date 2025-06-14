@@ -22,8 +22,12 @@ use base qw(Getopt::Object);
 
 use Class::Accessorize::Common;
 use Proc::Simple::Loop;
+use File::DirScan;
 
+use App::IPSetMgr::Util::Timer;
 use App::IPSetMgr::Util::IP;
+
+use App::IPSetMgr::Set;
 use App::IPSetMgr::Apply;
 use App::IPSetMgr::Apply::IPSet;
 use App::IPSetMgr::Source;
@@ -32,7 +36,9 @@ use Module::Pluggable
     search_path => 'App::IPSetMgr::Commands',
     sub_name => '_subcmds',
     except => ['App::IPSetMgr::Commands::base'],
-    instantiate => 'new',
+    #instantiate => 'new',
+    require => 1,
+    inner => 0,
     ;
 
 use Module::Pluggable
@@ -40,6 +46,7 @@ use Module::Pluggable
     sub_name => '_inpmods',
     except => ['App::IPSetMgr::Input::base'],
     require => 1,
+    inner => 0,
     ;
 
 use Pod::Usage;
@@ -66,6 +73,8 @@ new
     my $protoverse = shift;
     my $class      = ref($protoverse) || $protoverse;
 
+    my $new = new App::IPSetMgr::Util::Timer( 'ipsetmgr' );
+
     my $self = $class->SUPER::new(
 
             'help|?'            => 0,
@@ -73,6 +82,7 @@ new
             'verbose|v'         => 0,
             'debug'             => 0,
             'version'           => 0,
+	    'timings'		=> 0,
 
             'database=s'        => '/var/lib/ipsetmgr/ipset.db',
             'init|initalise'    => 0,
@@ -96,9 +106,8 @@ new
             'remove'            => 0,
 
             # To define entries in a db queue entity
-            'queue=s'           => undef,
-            'queue_4=s'         => undef,
-            'queue_6=s'         => undef,
+            'setname=s'         => undef,
+
             'comment=s'         => '',
             'source=s'          => '',
 
@@ -111,6 +120,12 @@ new
 
         );
     $self->AddValues( {
+        # replaced with one that covers the database directory once we run
+        # just present to allow for path-building to start with
+        '_dscan'        => new File::DirScan( 'directory' => '/' ),
+        'interactive'   => (-t \*STDERR),
+
+	'_timer'	=> $new,
         'dbh'           => undef,
 
         'loop'          => undef,
@@ -125,17 +140,18 @@ new
 
         '_live'         => [],
 
-        '_queues'       => {},
+        '_setsdir'      => undef,
+        '_sets'         => {},
 
         } );
 
     $self->add_command_handlers( $self, {
 
-            'list'      => 'q_list',
+            'list'      => 'set_list',
             'commands'  => 'command_list',
 
-            'addqueue'  => 'addqueue',
-            'newqueue'  => 'addqueue',
+            'addset'    => 'addset',
+            'newset'    => 'addset',
 
             'apply'     => 'apply_queues',
 
@@ -149,7 +165,17 @@ new
             } );
 
     # Fetch all additional commands
-    my @subs = $self->_subcmds( 'main' => $self );
+    #my @subs = $self->_subcmds( 'main' => $self );
+    #$self->_handlers( \@subs );
+    my (@subs,$h);
+    foreach( $self->_subcmds )
+    {
+        #push @subs, new $_( 'main' => $self );
+        $h = new $_( 'main' => $self );
+        #print $h->Dump;
+        #print Dumper($h);
+        push @subs, $h;
+    }
     $self->_handlers( \@subs );
 
     # Fetch all input source handlers
@@ -170,12 +196,26 @@ new
 }
 
 sub
+DESTROY
+{
+    my $self = shift;
+    $self->timer->printend
+	if $self->timings && $self->timer;
+}
+
+sub
+die
+{
+    my $self = shift;
+    die shift;
+}
+
+sub
 print
 {
     my $self = shift;
     print join( '', @_ ), "\n";
 }
-
 
 sub
 _known_input_handler
@@ -223,13 +263,33 @@ add_source_handler
     $self->sources( $srcs );
 }
 
+sub
+newtimer
+{
+    my $self = shift;
+    my $rv = new App::IPSetMgr::Util::Timer( shift );
+    $rv->printstart( @_ )
+	if $self->timings;
+    return $rv;
+}
+
+sub
+endtimer
+{
+    my $self = shift;
+    my $timer = shift;
+    $timer->printend( @_ )
+	if $self->timings;
+}
 
 sub
 run
 {
     my $self = shift;
 
-    my ($cmd,$method);
+    my ($cmd,$method,$timer);
+
+    $timer = $self->newtimer( 'run' );
 
     $self->command( 'apply' )
         if ! $self->command && $self->apply;
@@ -237,11 +297,11 @@ run
     $self->command( 'list' )
         if ! $self->command;
 
-    die 'Unknown command '.$self->command
+    $self->die( 'Unknown command '.$self->command )
         if ! exists $self->_cmds->{$self->command};
 
     # Now initialise stuff
-    $self->preflight_check() || die "Unable to open DB";
+    $self->preflight_check() || $self->die( "Unable to open DB" );
 
     # and preflight for everybody else
     foreach( @{$self->_handlers} )
@@ -255,7 +315,12 @@ run
     # and on with the meat
     $cmd = $self->_cmds->{$self->command};
     $method = $cmd->{'method'};
+    $self->endtimer( $timer, " - applying method $method" );
+    #$cmd->{'handler'}->main( undef );
+    #print Dumper($cmd->{'handler'});
+    #print $cmd->{'handler'}->Dump;
     $cmd->{'handler'}->$method( @ARGV );
+    $self->endtimer( $timer, " - completed method $method" );
 
     return;
 }
@@ -361,8 +426,6 @@ live_loop
 
 #################################################################
 #################################################################
-##
-## directly queue related stuff
 
 sub
 __ip_is_private
@@ -400,27 +463,199 @@ db_warn
     if ( $self->dbh->errstr )
     {
         print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n";
-        die if $_[1];
+        $self->die if $_[1];
     }
 }
 
 
+#################################################################
+#################################################################
+
 sub
-_find_ip
+_init_dir
 {
     my $self = shift;
-    my $ip = shift;
-    my $queue = shift;
 
-    my ($pure, $family);
+    my $dir = shift;
+    my $desc = shift;
 
-    ($ip, $pure, $family) = __pure_ip_family( $ip );
+    return 1
+        if -d $dir;
 
-    my $rv = $self->dbh->selectrow_hashref( "select from ip_entries where queue = ? and ip_addr = ?", undef,
-                $queue, $pure );
+    my $parent = dirname($dir);
 
+    $self->die( "Cannot create $desc directory as parent does not exist\n" )
+        if ! -d $parent;
+
+    mkdir $dir, 0700;
+    $self->die( "Cannot create $desc directory" )
+        if ! -d $dir;
+}
+
+sub
+preflight_check
+{
+    my $self = shift;
+
+    my ($dbh,$dir,$gotdir,$rawsets,$sets);
+
+    $self->_dscan( new File::DirScan( 'directory' => dirname( $self->database ) ) );
+
+    # just in case it was already set
+    $dbh = $self->dbh;
+
+    if ( ! $dbh )
+    {
+
+        if ( ! -f $self->database )
+        {
+            $dir = dirname($self->database);
+            $gotdir = ( -d $dir );
+            if ( ! $self->init )
+            {
+                $self->die( $gotdir
+                   ? "Database does not exist and --init not specified\n"
+                   : "Directory for database ($dir) does not exist and --init not specified\n"
+                   );
+            }
+            else
+            {
+                $self->_init_dir( dirname($self->database), 'database' );
+            }
+            $self->die( "Directory for database ($dir) does not exist\n" )
+                if ! $gotdir;
+        }
+
+        $dbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
+                                '', '',
+                                { RaiseError => 0, PrintError => 0, AutoCommit => 1 },
+                                );
+        if ($dbh)
+        {
+            # OK, now we know about it
+            $self->set( 'dbh', $dbh );
+
+            $dbh->do( 'create table if not exists sets(
+                setname text not null unique,
+                comment text
+                );' );
+            $self->db_warn('failed to create table sets',1);
+            $dbh->do( 'create unique index if not exists sets_setname_idx on sets( setname );' );
+            $self->db_warn('failed to create index sets_setname_idx on table sets',1);
+
+            # input sources
+            $dbh->do( 'create table if not exists sources(
+                name text not null unique,
+                handler text not null unique,
+                file text,
+                source text,
+                comment text,
+                queue text,
+                params_j text,
+                active integer default 0
+                );' );
+            $self->db_warn('failed to create table sources',1);
+            $dbh->do( 'create unique index if not exists source_name_idx on sources( name );' );
+            $self->db_warn('failed to create index source_name_idx on table sources',1);
+
+            # Now init some sets
+        }
+        else
+        {
+            $self->die( "Unable to open database - ", $DBI::errstr );
+            exit 1;
+        }
+        $self->set( 'dbh', $dbh );
+    }
+
+    # Initialise this every run
+    $self->_setsdir( $self->_dscan->build_path( dirname($self->database), '/sets' ) );
+    $self->_init_dir( $self->_setsdir, 'sets database' );
+
+    # Load details of all existing sets
+    $rawsets = $self->dbh->selectall_arrayref( "SELECT * from sets order by setname", { Slice => {} } );
+    $self->db_warn;
+    map { $self->_new_set_obj_from_db_row( $_ ); } @$rawsets;
+
+    return $dbh;
+}
+
+#################################################################
+#################################################################
+##
+## directly set related stuff
+##
+
+sub
+__valid_setname
+{
+    shift if ref($_[0]);
+    my $v = shift;
+    return ( $v =~ m/^[\w_]+$/ );
+}
+
+sub
+_create_set_record
+{
+    my $self = shift;
+    my $setname = shift;
+    my $comment = shift;
+
+    my ($row);
+
+    # cannot use returning clause as primary system only has v3.34 (needs to be v.3.35.0)
+    #my $rv = $self->dbh->selectrow_hashref( "insert into sets(setname, comment ) values(?,?)
+    #                on conflict (setname) do nothing returning *", undef,
+    #            $queue, $comment );
+
+    $self->dbh->do( "insert into sets(setname, comment ) values(?,?)
+                    on conflict (setname) do nothing", undef,
+                $setname, $comment );
+    $self->db_warn( 'Failed set create', 1 );
+
+    $row = $self->dbh->selectrow_hashref( "select * from sets where setname = ?",
+                                              { Slice => {} }, $setname
+                                          );
+    $self->db_warn( 'Failed set create', 1 );
+
+    return $self->_new_set_obj_from_db_row( $row );
+}
+
+sub
+_new_set_obj_from_db_row
+{
+    my $self = shift;
+    my $row = shift;
+
+    my ($set,$setname);
+
+    $self->die( "Invalid setname $setname in set record". Dumper( $row ) )
+        if ! __valid_setname( $setname = $row->{'setname'} );
+
+    $set = new App::IPSetMgr::Set(
+            'main'      => $self,
+            'debug'     => $self->debug,
+            'verbose'   => $self->verbose,
+            'setname'   => $setname,
+            'database'  => $self->_dscan->build_path( $self->_setsdir, $setname. '.db' ),
+            $row,
+            );
+    
+    # since we always place these in the known sets, do it immediately
+    $self->_sets->{$set->setname} = $set;
+    $set->preflight_check;
+    return $set;
+}
+
+sub
+_fetch_all_queues
+{
+    my $self = shift;
+    my $rv = $self->dbh->selectall_arrayref( "SELECT * from sets order by setname", { Slice => {} } );
+    $self->db_warn;
     return $rv;
 }
+
 
 sub
 _fetch_pure_ip_queue
@@ -460,6 +695,19 @@ flush_ip_entries_for_queue
     return 1;
 }
 
+sub
+FlushQueueSource
+{
+    my $self = shift;
+    my $queue = shift;
+    my $src = shift;
+
+    $self->dbh->do( "delete from ip_entries where queue = ? and source = ?", undef, $queue, $src );
+    $self->db_warn( "Unable to FlushQueueSource( $queue, $src ) " );
+
+    return 1;
+}
+
 
 sub
 _del_ip
@@ -469,6 +717,7 @@ _del_ip
     my $queue = shift;
 
     $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $ip );
+    $self->db_warn( "Unable to delete ip_entries( $queue, $ip ) " );
 
     return;
 }
@@ -540,157 +789,6 @@ _add_ip
 
     return $bulk ? 1 : $self->_fetch_pure_ip_queue( $pure, $queue );
 }
-
-sub
-_count_q_family
-{
-    my $self = shift;
-    my $nm = shift;
-    my $row = $self->dbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries where queue = ? group by ip_family",
-                  'ip_family', undef, $nm );
-    $self->db_warn;
-    return ( $row->{'4'}->{'count'}, $row->{'6'}->{'count'} );
-}
-
-sub
-fetch_queue
-{
-    my $self = shift;
-    my $nm = shift;
-
-    my $rv = $self->dbh->selectrow_hashref( "select * from queues where queue = ?",
-                                              { Slice => {} }, $nm
-                                          );
-    # Add stats ?
-    ( $rv->{'count_v4'}, $rv->{'count_v6'} ) = $self->_count_q_family( $nm );
-    #    print Dumper( $rv );
-    return $rv;
-}
-
-sub
-_fetch_all_queues
-{
-    my $self = shift;
-    my $rv = $self->dbh->selectall_arrayref( "SELECT * from queues order by queue", { Slice => {} } );
-    $self->db_warn;
-    return $rv;
-}
-
-sub
-_ensure_queue
-{
-    my $self = shift;
-    my $queue = shift;
-    my $comment = shift;
-    my $queue_v4 = shift || $queue.'_4';
-    my $queue_v6 = shift || $queue.'_6';
-
-    # cannot use returning clause as primary system only has v3.34 (needs to be v.3.35.0)
-    #my $rv = $self->dbh->selectrow_hashref( "insert into queues(queue, comment, queue_v4, queue_v6) values(?,?,?,?)
-    #                on conflict (queue) do nothing returning *", undef,
-    #            $queue, $comment, $queue_v4, $queue_v6 );
-
-    $self->dbh->do( "insert into queues(queue, comment, queue_v4, queue_v6) values(?,?,?,?)
-                    on conflict (queue) do nothing", undef,
-                $queue, $comment, $queue_v4, $queue_v6 );
-    $self->db_warn;
-
-    my $rv = $self->fetch_queue( $queue );
-
-    return $rv;
-
-}
-
-sub
-preflight_check
-{
-    my $self = shift;
-
-    # just in case it was already set
-    my $dbh = $self->dbh;
-
-    if ( ! $dbh )
-    {
-        if ( ! -f $self->database )
-        {
-            my $dir = dirname($self->database);
-            my $gotdir = ( -d $dir );
-            if ( ! $self->init )
-            {
-                die $gotdir
-                   ? "Database does not exist and --init not specified\n"
-                   : "Directory for database ($dir) does not exist and --init not specified\n"
-                   ;
-            }
-            die "Directory for database ($dir) does not exist\n"
-                if ! $gotdir;
-        }
-
-        $dbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
-                                '', '',
-                                { RaiseError => 0, PrintError => 0, AutoCommit => 1 },
-                                );
-        if ($dbh)
-        {
-            # OK, now we know about it
-            $self->set( 'dbh', $dbh );
-
-            $dbh->do( 'create table if not exists ip_entries(
-                queue text not null,
-                ip_addr text not null,
-                ip_orig text,
-                ip_family text,
-                ip_src text,
-                ip_comment text,
-                last_hit integer
-                );' );
-            $self->db_warn;
-            $dbh->do( 'create unique index if not exists queue_ip_idx on ip_entries( queue, ip_addr );' );
-            $self->db_warn;
-            $dbh->do( 'create index if not exists queue_src_idx on ip_entries( queue, ip_src );' );
-            $self->db_warn;
-
-            # we use the internal flag to indicate ASN controlled queues
-            $dbh->do( 'create table if not exists queues(
-                queue text not null unique,
-                internal integer default 0,
-                comment text,
-                queue_v4 text,
-                queue_v6 text,
-                maxelem_v4 integer,
-                maxelem_v6 integer
-                );' );
-            $self->db_warn;
-            $dbh->do( 'create unique index if not exists queue_idx on queues( queue );' );
-            $self->db_warn;
-
-            # input sources
-            $dbh->do( 'create table if not exists sources(
-                name text not null unique,
-                handler text not null unique,
-                file text,
-                source text,
-                comment text,
-                queue text,
-                params_j text,
-                active integer default 0
-                );' );
-            $self->db_warn;
-            $dbh->do( 'create unique index if not exists source_name_idx on sources( name );' );
-            $self->db_warn;
-
-        }
-        else
-        {
-            $self->print( "Unable to open database - ", $DBI::errstr );
-            exit 1;
-        }
-        $self->set( 'dbh', $dbh );
-    }
-    return $dbh;
-}
-
-
 sub
 _fetch_queue_ip_entries
 {
@@ -813,52 +911,77 @@ _apply_these_queues
 ## std input validation
 
 sub
-require_valid_queue
+require_valid_setname
 {
     my $self = shift;
+    my $setname = shift || $self->setname;
 
-    die 'No queue name supplied'
-        if ! $self->queue;
+    $self->die( 'No set name supplied' )
+        if ! defined $setname;
 
-    my $rv = $self->fetch_queue( $self->queue );
-    die "Unknown queue - ". $self->queue
-        if ! $rv->{'queue'};
+    $self->die( 'Unknown setname - '. $setname )
+        if ! exists $self->_sets->{$setname};
 
-    return $rv;
+    return $self->_sets->{$setname};
 }
 
 
 #################################################################
 #################################################################
+##
+## Commands
+##
+## Each receives the remaining @ARGV as @_
+##
+## Should return 0 on success
+## non-zero on failure (or exit via die)
+##
+#################################################################
+#################################################################
+
+#################################################################
+#################################################################
+##
+## Output list of known sets.
+##
 
 sub
-q_list
+set_list
 {
     my $self = shift;
     # if params, list contents ??
 
     my $rv = $self->_fetch_all_queues();
 
-    foreach (@$rv)
+    foreach ( values %{$self->_sets} )
     {
-        print "Queue: ", $_->{'queue'}, " - ", $_->{'comment'}, "\n";
+        print 'Set ', $_->setname, ' - ', $_->comment, "\n";
     }
     return 0;
 }
 
+#################################################################
+#################################################################
+##
+## Add new set
+##
+
 sub
-addqueue
+addset
 {
     my $self = shift;
 
-    die 'No queue name supplied'
-        if ! $self->queue;
+    $self->die( 'No set name supplied' )
+        if ! $self->setname;
+    $self->die( 'Set already exists' )
+        if exists $self->_sets->{$self->setname};
 
-    my $rv = $self->_ensure_queue( $self->queue, $self->comment, $self->queue_4, $self->queue_6 );
+    my $rv = $self->_create_set_record( $self->setname, $self->comment );
 
-    print Dumper( $rv );
+    print STDERR $rv->Dump
+        if $rv;
 
-    return 0;
+    return ($rv) ? 0 : 1;
 }
 
 sub
@@ -908,7 +1031,7 @@ _source_params_decode
     $json = JSON->new;
     $json->relaxed(1);
 
-    die "Params are not JSON formatted\n"
+    $self->die( "Params are not JSON formatted\n" )
         if ! ( $rv = $json->decode( $params ) );
 
     return $rv;
@@ -973,18 +1096,18 @@ define_source
 
     # name must not already exist
     $name = $self->name;
-    die "Source named $name already exists\n"
+    $self->die( "Source named $name already exists\n" )
         if ( $src = $self->_fetch_source_by_name( $name ) );
 
     # if queue is named it must exist
-    $self->require_valid_queue
-        if $self->queue;
+    $self->require_valid_setname
+        if $self->setname;
 
     $handler = $self->handler;
-    die "Input handler not defined\n"
+    $self->die( "Input handler not defined\n" )
         if ! $self->handler;
     # Is it known ?
-    die "Unknown input handler - ". $self->handler
+    $self->die( "Unknown input handler - ". $self->handler )
         if ! ( $handler = $self->_known_input_handler( $self->handler ) );
 
     # Need validated params
@@ -1033,7 +1156,7 @@ _set_source_active
 
     # name must not already exist
     $name = $self->name;
-    die "Source named $name does not exist\n"
+    $self->die( "Source named $name does not exist\n" )
         if ! ( $src = $self->_fetch_source_by_name( $name ) );
 
     $self->dbh->do( "update sources set active = ? where name = ?", {}, $v, $name );
