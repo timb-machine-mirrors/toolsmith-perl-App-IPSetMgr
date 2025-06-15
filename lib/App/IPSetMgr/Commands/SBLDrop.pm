@@ -119,7 +119,7 @@ parse_line
 
 
 sub
-preflight_check
+validate_params
 {
     my $self = shift;
     
@@ -127,7 +127,7 @@ preflight_check
     $self->source( 'sbldrop' )
 	    if ! $self->source;
         
-    return $self->SUPER::preflight_check;
+    return $self->SUPER::validate_params;
 }
 
  
@@ -136,7 +136,7 @@ sblload
 {
     my $self = shift;
     
-    $self->preflight_check;
+    $self->validate_params;
 
     $self->load( @_ );
 

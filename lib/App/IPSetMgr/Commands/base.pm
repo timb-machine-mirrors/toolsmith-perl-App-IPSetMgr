@@ -86,11 +86,20 @@ Dump
 }
 
 sub
-preflight_check
+validate_params
 {
     my $self = shift;
 
     ## Validate anything needed before we try and run
+    return 1;
+}
+
+sub
+preflight_check
+{
+    my $self = shift;
+
+    ## Is run for every module in Command
     return 1;
 }
 

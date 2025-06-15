@@ -52,6 +52,8 @@ use Module::Pluggable
 
 use Pod::Usage;
 
+use Devel::StackTrace;
+
 use JSON;
 
 use DBI;
@@ -208,7 +210,15 @@ sub
 die
 {
     my $self = shift;
-    die shift;
+    if ($self->debug)
+    {
+        my $trace = Devel::StackTrace->new;
+        die shift. "\n". $trace;
+    }
+    else
+    {
+        die shift;
+    }
 }
 
 sub
@@ -952,7 +962,7 @@ set_list
     my $self = shift;
     # if params, list contents ??
 
-    my $rv = $self->_fetch_all_queues();
+    #my $rv = $self->_fetch_all_queues();
 
     foreach ( values %{$self->_sets} )
     {

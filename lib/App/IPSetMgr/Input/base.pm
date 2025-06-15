@@ -116,7 +116,7 @@ sub
 action_ips
 {
     my $self = shift;
-    $self->main->AddIPEntriesForQueue( $self->queue, $self->comment, $self->src, @_ );
+    $self->main->AddIPEntries( $self->queue, $self->comment, $self->src, @_ );
 }
 
 sub

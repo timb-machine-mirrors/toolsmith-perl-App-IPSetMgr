@@ -106,14 +106,14 @@ parse_line
 }
 
 sub
-preflight_check
+validate_params
 {
     my $self = shift;
 
     $self->die( "format must be ipset or ipt" )
         if $self->format ne 'ipset' && $self->format ne 'ipt';
         
-    return $self->SUPER::preflight_check;
+    return $self->SUPER::validate_params;
 }
 
 sub
@@ -121,7 +121,7 @@ bulkload
 {
     my $self = shift;
 
-    $self->preflight_check;
+    $self->validate_params;
         
     return $self->load( @_ );
 }

@@ -62,13 +62,13 @@ parse_line
     my $self = shift;
     my $line = shift;
 
-    my (@b,$ip,$l,$comment);
+    my (@b,$ip);
 
     @b = split /\s+/, $line;
     return 0
-        if ! ( $l = App::IPSetMgr::Util::IP->new( $b[0] ) ) )
+        if ! ( $ip = App::IPSetMgr::Util::IP->new( $b[0] ) );
   
-    return ($l,'');
+    return ($ip,'');
 }
 
 
@@ -78,14 +78,12 @@ load_line
     my $self = shift;
     my $line = shift;
 
-    my (@b,$ip,$l,$comment);
-    
-    ($l,$comment) = $self->parse_line( $line );
+    my ($ip,$comment) = $self->parse_line( $line );
     return 0
-        if ! $l;
+        if ! $ip;
 
     # Should now have everything
-    return $self->_set->AddIPEntriesForQueue( $comment, $self->source || '', $l );
+    return $self->_set->AddIPEntries( $comment, $self->source || '', $ip );
 }
 
 sub
@@ -179,7 +177,7 @@ load_files
 }
 
 sub
-preflight_check
+validate_params
 {
     my $self = shift;
     
@@ -189,7 +187,7 @@ preflight_check
     $self->die( "No filenames supplied" )
 	    if (! $self->filename ) && ( ! scalar(@_) );
 	
-	return $self->SUPER::preflight_check;
+	return $self->SUPER::validate_params;
 }
 
 sub
