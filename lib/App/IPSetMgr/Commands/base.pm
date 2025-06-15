@@ -62,13 +62,13 @@ new
 ##
 ## Some elements are always retrieved from the parent
 
+sub die         { my $self = shift; return $self->main->die(@_); }
 sub interactive { my $self = shift; return $self->main->interactive(@_); }
 sub dbh         { my $self = shift; return $self->main->dbh(@_); }
 sub filename    { my $self = shift; return $self->main->filename(@_); }
-sub queue       { my $self = shift; return $self->main->queue(@_); }
 sub remove      { my $self = shift; return $self->main->remove(@_); }
-sub apply       { my $self = shift; return $self->main->apply(@_); }
-sub fetch_queue { my $self = shift; return $self->main->fetch_queue(@_); }
+sub source      { my $self = shift; return $self->main->source(@_); }
+sub format      { my $self = shift; return $self->main->format(@_); }
 sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
 
 
@@ -91,20 +91,12 @@ preflight_check
     my $self = shift;
 
     ## Validate anything needed before we try and run
+    return 1;
 }
 
 
 #################################################################
 #################################################################
-##
-##
-
-
-#################################################################
-#################################################################
-##
-##
-
 
 1;
 

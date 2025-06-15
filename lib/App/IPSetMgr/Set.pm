@@ -333,7 +333,7 @@ delete_entry_by_orig_ip
 }
 
 sub
-DeleteIPEntriesForQueue
+DeleteIPEntries
 {
     my $self = shift;
 
@@ -351,7 +351,7 @@ DeleteIPEntriesForQueue
 }
 
 sub
-AddIPEntriesForQueue
+AddIPEntries
 {
     my $self = shift;
     my $comment = shift || '';

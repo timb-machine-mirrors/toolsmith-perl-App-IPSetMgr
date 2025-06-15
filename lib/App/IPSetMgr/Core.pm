@@ -35,7 +35,8 @@ use App::IPSetMgr::Source;
 use Module::Pluggable
     search_path => 'App::IPSetMgr::Commands',
     sub_name => '_subcmds',
-    except => ['App::IPSetMgr::Commands::base'],
+    except => ['App::IPSetMgr::Commands::base',
+                'App::IPSetMgr::Commands::base_fileload' ],
     #instantiate => 'new',
     require => 1,
     inner => 0,

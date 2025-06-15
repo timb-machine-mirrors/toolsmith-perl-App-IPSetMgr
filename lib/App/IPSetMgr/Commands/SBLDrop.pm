@@ -29,8 +29,8 @@ package App::IPSetMgr::Commands::SBLDrop;
 
 $App::IPSetMgr::Commands::SBLDrop::VERSION = '1.0';
 
-use App::IPSetMgr::Commands::base;
-use base qw(App::IPSetMgr::Commands::base);
+use App::IPSetMgr::Commands::base_fileload;
+use base qw(App::IPSetMgr::Commands::base_fileload);
 
 use App::IPSetMgr::Util::IP;
 
@@ -59,7 +59,7 @@ new
 	    );
 
     return undef
-        if ! $self->main;
+        if ! $self;
 
     $self->_json->relaxed(1);
 
@@ -72,20 +72,6 @@ new
     return $self;
 }
 
-#################################################################
-#################################################################
-##
-
-sub die { my $self = shift; return $self->main->die(@_); }
-sub filename { my $self = shift; return $self->main->filename(@_); }
-sub newtimer { my $self = shift; return $self->main->newtimer(@_); }
-sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
-sub _add_ip { my $self = shift; return $self->main->_add_ip(@_); }
-sub remove { my $self = shift; return $self->main->remove(@_); }
-sub source { my $self = shift; return $self->main->source(@_); }
-
-#################################################################
-#################################################################
 
 
 #################################################################
@@ -106,7 +92,7 @@ sub source { my $self = shift; return $self->main->source(@_); }
 
 
 sub
-_bulkload_line
+parse_line
 {
     my $self = shift;
     my $line = shift;
@@ -117,139 +103,42 @@ _bulkload_line
 
     if ( ! $j || ! exists $j->{'cidr'} )
     {
-	return undef;
+	    return undef;
     }
     $ip = $j->{'cidr'};
 
     if ( ! ( $l = App::IPSetMgr::Util::IP->new( $ip ) ) )
     {
         print STDERR "Ignoring <$ip> ". $App::IPSetMgr::Util::IP::Error. "\n";
-        return;
+        return undef;
     }
 
     # Should now have everything
-    return $self->_add_ip( $self->queue, $l, $j->{'sblid'}, $self->source, 1 );
+    return  ( $l, $j->{'sblid'} );
 }
+
 
 sub
-_bulkload_from_fh
+preflight_check
 {
     my $self = shift;
-    my $fh = shift;
-    my $progress = shift;
-
-    my($fname,$line,$cnt,$work,$rv,$pp,$pstr);
-
-    $pstr = [
-        "|\r",
-        "/\r",
-        "-\r",
-        "\\\r",
-        ];
-
-    $work = $cnt = 0;
-    $self->dbh->begin_work;
-    while( defined( $line = $fh->getline ) )
-    {
-        chomp($line);
-
-        # remove comments/empties
-        next if substr($line,0,1) eq '#';
-        next if ! length($line);
-
-        $rv = $self->_bulkload_line( $line );
-        $work += $rv;
-        $cnt  += $rv;
-        if ($work>1000) # ticks about right
-        {
-            $self->dbh->commit;
-            $self->dbh->begin_work;
-            $work = 0;
-            if ($progress)
-            {
-                print STDERR $pstr->[$pp++];
-                $pp &= 0x03;
-            }
-        }
-    };
-    $self->dbh->commit;
-    return $cnt;
+    
+    # Set source if not provided
+    $self->source( 'sbldrop' )
+	    if ! $self->source;
+        
+    return $self->SUPER::preflight_check;
 }
 
-sub
-_bulkload_named_file
-{
-    my $self = shift;
-    my($fname,$fh,$cnt);
-
-    foreach $fname( @_ )
-    {
-        $self->die( "File does not exist - $fname" )
-            if ! -f $fname;
-
-        $fh = IO::File->new( $fname, 'r' );
-
-        $self->die( "Unable to open file $fname" )
-            if ! $fh;
-
-        print STDERR "Loading $fname\n";
-        $cnt = $self->_bulkload_from_fh( $fh, -t \*STDERR );
-        print STDERR "Loaded $cnt entries\n";
-
-        $fh->close;
-    }
-}
-
-sub
-_bulkload_files
-{
-    my $self = shift;
-    my($fname,$fh,$fmt,$line,$loaded);
-    foreach $fname( @_ )
-    {
-        if ( $fname eq '-' )
-        {
-            # stdin load
-            print STDERR "Loading from STDIN";
-            my $cnt = $self->_bulkload_from_fh( \*STDIN, -t \*STDERR );
-            print STDERR "Loaded $cnt entries\n";
-        }
-        else
-        {
-            $self->_bulkload_named_file( $fname );
-        }
-    }
-}
-
+ 
 sub
 sblload
 {
     my $self = shift;
+    
+    $self->preflight_check;
 
-    my $timer = $self->newtimer( 'sblload' );
-
-    my $rv = $self->require_valid_setname;
-
-    $timer->end; $timer->printend;
-
-    $self->filename;
-    $timer->end; $timer->printend;
-    scalar(@_);
-    $timer->end; $timer->printend;
-
-    # require filenames of some sort
-    $self->die( "No filenames supplied" )
-	if (! $self->filename ) && ( ! scalar(@_) );
-
-    # Set source if not provided
-    $self->source( 'sbldrop' )
-	if ! $self->source;
-
-    $self->_bulkload_files( $self->filename )
-        if $self->filename;
-
-    $self->_bulkload_files( @_ )
-        if scalar(@_);
+    $self->load( @_ );
 
     return 0;
 }
