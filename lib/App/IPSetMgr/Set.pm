@@ -313,7 +313,7 @@ flush_set_source
     my $self = shift;
     my $src = shift;
 
-    $self->dbh->do( "delete from ip_entries where source = ?", undef, $src );
+    $self->dbh->do( "delete from ip_entries where ip_src = ?", undef, $src );
     $self->db_warn( "Unable to flush_set_source( ". $self->setname. ", $src ) ", 1 );
 
     return 1;
@@ -371,29 +371,6 @@ AddIPEntries
     }
 
     return 1;
-}
-
-sub
-_add_ip
-{
-    my $self = shift;
-    my $queue = shift;
-    my $ip = shift;
-    my $comment = shift || '';
-    my $src = shift || '';
-    my $bulk = shift || 0;
-
-    my ($pure, $family);
-
-    ($ip, $pure, $family) = __pure_ip_family( $ip );
-
-    $self->dbh->do( "insert into ip_entries( queue, ip_addr, ip_orig, ip_family, ip_src, ip_comment)
-                    values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
-                $queue, $pure, $ip, $family, $src, $comment );
-
-    $self->db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
-
-    return $bulk ? 1 : $self->_fetch_pure_ip_queue( $pure, $queue );
 }
 
 sub

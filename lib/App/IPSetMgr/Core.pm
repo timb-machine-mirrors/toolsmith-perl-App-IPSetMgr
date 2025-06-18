@@ -696,111 +696,6 @@ _fetch_ip_queue
 }
 
 sub
-flush_ip_entries_for_queue
-{
-    my $self = shift;
-    my $queue = shift;
-
-    $self->dbh->do( "delete from ip_entries where queue = ?", undef, $queue );
-
-    return 1;
-}
-
-sub
-FlushQueueSource
-{
-    my $self = shift;
-    my $queue = shift;
-    my $src = shift;
-
-    $self->dbh->do( "delete from ip_entries where queue = ? and source = ?", undef, $queue, $src );
-    $self->db_warn( "Unable to FlushQueueSource( $queue, $src ) " );
-
-    return 1;
-}
-
-
-sub
-_del_ip
-{
-    my $self = shift;
-    my $ip = shift;
-    my $queue = shift;
-
-    $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $ip );
-    $self->db_warn( "Unable to delete ip_entries( $queue, $ip ) " );
-
-    return;
-}
-
-sub
-DeleteIPEntriesForQueue
-{
-    my $self = shift;
-    my $queue = shift;
-
-    my ($ip,$pure,$family);
-
-    foreach my $ip( @_ )
-    {
-        print STDERR "Failed inputs ", Dumper(@_)
-            if ! $ip;
-        ($ip, $pure, $family) = __pure_ip_family( $ip );
-
-        $self->dbh->do( "delete from ip_entries where queue = ? and ip_orig = ?", undef, $queue, $pure );
-        $self->db_warn( "Unable to delete ip_entries( $queue, $pure ) " );
-    }
-
-    return 1;
-}
-
-sub
-AddIPEntriesForQueue
-{
-    my $self = shift;
-    my $queue = shift;
-    my $comment = shift || '';
-    my $src = shift || '';
-
-    my ($ip,$pure,$family);
-
-    foreach my $ip( @_ )
-    {
-        ($ip, $pure, $family) = __pure_ip_family( $ip );
-
-        $self->dbh->do( "insert into ip_entries( queue, ip_addr, ip_orig, ip_family, ip_src, ip_comment)
-                        values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
-                    $queue, $pure, $ip, $family, $src, $comment );
-
-        $self->db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
-    }
-
-    return 1;
-}
-
-sub
-_add_ip
-{
-    my $self = shift;
-    my $queue = shift;
-    my $ip = shift;
-    my $comment = shift || '';
-    my $src = shift || '';
-    my $bulk = shift || 0;
-
-    my ($pure, $family);
-
-    ($ip, $pure, $family) = __pure_ip_family( $ip );
-
-    $self->dbh->do( "insert into ip_entries( queue, ip_addr, ip_orig, ip_family, ip_src, ip_comment)
-                    values(?,?,?,?,?,?) on conflict (queue,ip_addr) do nothing", undef,
-                $queue, $pure, $ip, $family, $src, $comment );
-
-    $self->db_warn( "Unable to insert ip_entries( $queue, $pure ) " );
-
-    return $bulk ? 1 : $self->_fetch_pure_ip_queue( $pure, $queue );
-}
-sub
 _fetch_queue_ip_entries
 {
     my $self = shift;
@@ -808,11 +703,9 @@ _fetch_queue_ip_entries
     my $family = shift;
     my $offset = shift;
 
-    my $t0 = [gettimeofday];
-    #my $rows = $self->dbh->selectall_arrayref(
-    #    "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr limit 1000 offset ?",
-    #    { Slice => {} }, $queue, $family, $offset );
-    my ($rows);
+    my ($t0,$rows,$elapsed);
+
+    $t0 = [gettimeofday];
 
     if ($offset)
     {
@@ -820,9 +713,9 @@ _fetch_queue_ip_entries
     }
 
     $rows = $self->dbh->selectall_arrayref(
-        "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
-        { Slice => {} }, $queue, $family );
-    my $elapsed = tv_interval ( $t0, [gettimeofday]);
+                "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
+                { Slice => {} }, $queue, $family );
+    $elapsed = tv_interval ( $t0, [gettimeofday]);
     print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
     $self->db_warn;
     return scalar(@$rows) ? $rows : undef;

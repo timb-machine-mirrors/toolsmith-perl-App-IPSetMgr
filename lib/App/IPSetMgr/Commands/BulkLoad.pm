@@ -18,8 +18,8 @@ package App::IPSetMgr::Commands::BulkLoad;
 
 $App::IPSetMgr::Commands::BulkLoad::VERSION = '1.0';
 
-use App::IPSetMgr::Commands::base_fileload;
-use base qw(App::IPSetMgr::Commands::base_fileload);
+use App::IPSetMgr::Commands::base_fileload_for_set;
+use base qw(App::IPSetMgr::Commands::base_fileload_for_set);
 
 use App::IPSetMgr::Util::IP;
 

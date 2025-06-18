@@ -66,6 +66,7 @@ sub die         { my $self = shift; return $self->main->die(@_); }
 sub interactive { my $self = shift; return $self->main->interactive(@_); }
 sub dbh         { my $self = shift; return $self->main->dbh(@_); }
 sub filename    { my $self = shift; return $self->main->filename(@_); }
+sub apply       { my $self = shift; return $self->main->apply(@_); }
 sub remove      { my $self = shift; return $self->main->remove(@_); }
 sub source      { my $self = shift; return $self->main->source(@_); }
 sub format      { my $self = shift; return $self->main->format(@_); }

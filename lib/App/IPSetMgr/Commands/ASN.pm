@@ -18,8 +18,8 @@ package App::IPSetMgr::Commands::ASN;
 
 $App::IPSetMgr::Commands::ASN::VERSION = '1.0';
 
-use App::IPSetMgr::Commands::base;
-use base qw(App::IPSetMgr::Commands::base);
+use App::IPSetMgr::Commands::base_fileload;
+use base qw(App::IPSetMgr::Commands::base_fileload);
 
 use File::Basename;
 use IO::File;
@@ -56,6 +56,11 @@ new
             'dbhfname'  => undef,
 
             '_asn'      => undef,
+            '_asnstr'   => undef,
+
+            '_bid'      => undef,
+            '_loadcnt'  => undef,
+            '_known'    => undef,
 
             }
             );
@@ -88,7 +93,7 @@ new
             # add/remove a given AS
             # asn is verified as  /^(as)?\d+$/
             # and stored as digit only
-            'asnqentry'  => 'asnqentry',
+            'asnsetentry'  => 'asnsetentry',
 
             # Simple shortcuts
             'asnblock'  => 'asnblock',
@@ -111,7 +116,7 @@ new
 
 
 sub die { my $self = shift; return $self->main->die(@_); }
-sub flush_ip_entries_for_queue { my $self = shift; return $self->main->flush_ip_entries_for_queue(@_); }
+sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
 
 
 #################################################################
@@ -135,6 +140,7 @@ preflight_check
             $self->die( "ASN must be supplied as AS12345 or 12345\n" );
         }
         $self->_asn( $2 );
+        $self->_asnstr( 'AS'.$2 );
     }
     $self->ensure_db;
 }
@@ -172,6 +178,7 @@ ensure_db
     $dbh->do( 'create table if not exists asn_batch(
         batch_id integer primary key not null,
         load_dttm text not null,
+        count integer default 0,
         note text
         );' );
     $self->db_warn;
@@ -203,15 +210,15 @@ ensure_db
     $dbh->do( 'create index if not exists asnrange_asn_idx on asn_range( asn );' );
     $self->db_warn;
 
-    # ASN blocks create their own named queues,
+    # ASN blocks create their own named sets,
     # which should only be populated from these blocks
-    $dbh->do( 'create table if not exists asn_q_entry(
+    $dbh->do( 'create table if not exists asn_set_entry(
         asn integer not null,
-        queue text not null,
+        setname text not null,
         note text
         );' );
     $self->db_warn;
-    $dbh->do( 'create unique index if not exists asn_q_entry_idx on asn_q_entry( asn, queue );' );
+    $dbh->do( 'create unique index if not exists asn_set_entry_idx on asn_set_entry( asn, setname );' );
     $self->db_warn;
 
     # TODO: define tables to allow blocking of
@@ -238,8 +245,15 @@ sub
 db_warn
 {
     my $self = shift;
-    print STDERR "ASNDB: ", ($_[0] || ''), $self->asndbh->errstr
+    print STDERR "ASNDB: ", ($_[0] || ''), $self->asndbh->errstr, "\n"
         if $self->asndbh->errstr;
+}
+
+sub
+__AS_str
+{
+    my $asn = shift;
+    return 'AS'. $asn;
 }
 
 sub
@@ -253,8 +267,8 @@ _allocate_bid
 
     # Use the sqlite auto-fill mech (trigged by null insert on primary key)
     # to ensure we have a batch_id
-    $self->asndbh->do( 'insert into asn_batch(batch_id,load_dttm,note) values(?,?,?)',
-                    undef, undef, $time, 'loading '. shift || '' );
+    $self->asndbh->do( 'insert into asn_batch(batch_id,load_dttm,count,note) values(?,?,?,?)',
+                    undef, undef, $time, 0, 'loading '. shift || '' );
     $self->db_warn;
 
     $row = $self->asndbh->sqlite_last_insert_rowid();
@@ -269,11 +283,24 @@ _allocate_bid
 }
 
 sub
-_fetch_last_bid
+_update_bid
+{
+    my $self = shift;
+    my $bid = shift;
+    my $count = shift;
+    $self->asndbh->do( 'update asn_batch set count = ? where batch_id = ?',
+                    undef, $count, $bid );
+    $self->db_warn;
+
+    return 1;
+}
+
+sub
+_fetch_last_good_bid
 {
     my $self = shift;
     my ($row);
-    $row = $self->asndbh->selectrow_hashref( 'select * from asn_batch order by load_dttm desc limit 1', undef );
+    $row = $self->asndbh->selectrow_hashref( 'select * from asn_batch where count > 0 order by load_dttm desc limit 1', undef );
     $self->db_warn;
     return $row->{'batch_id'};
 }
@@ -325,23 +352,23 @@ _ranges_for_asn
 }
 
 sub
-_fetch_asn_q_entry_for_queue
+_fetch_asn_set_entry_for_set
 {
     my $self = shift;
-    my $asn   = shift;
-    my $queue   = shift;
-    my $asn_q_entry = $self->asndbh->selectrow_hashref( "select * from asn_q_entry where asn = ? and queue = ?",
-                        { Slice => {} }, $asn, $queue );
+    my $asn  = shift;
+    my $setname = shift;
+    my $asn_set_entry = $self->asndbh->selectrow_hashref( "select * from asn_set_entry where asn = ? and setname = ?",
+                        { Slice => {} }, $asn, $setname );
     $self->db_warn;
-    return $asn_q_entry;
+    return $asn_set_entry;
 }
 
 sub
-_blocks_for_asn
+_set_entries_for_asn
 {
     my $self = shift;
     my $asn   = shift;
-    my $blocks = $self->asndbh->selectall_arrayref( "select * from asn_q_entry where asn = ?", { Slice => {} }, $asn );
+    my $blocks = $self->asndbh->selectall_arrayref( "select * from asn_set_entry where asn = ?", { Slice => {} }, $asn );
     $self->db_warn;
     return $blocks;
 }
@@ -372,27 +399,41 @@ _select_all_asn
 }
 
 sub
+_remove_asn_set_entry
+{
+    my $self = shift;
+    my $asn = shift;
+    my $setname = shift;
+
+    # and remove the block
+    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and setname = ?', undef, $asn, $setname );
+    $self->db_warn;
+
+    return;
+}
+
+sub
 _upsert_asn_cidr
 {
     my $self = shift;
     my $bid = shift;
     my $asn = shift;
 
-    my ($cp,$ip);
+    my ($cp,$ip,$rv);
 
     foreach $ip( @_ )
     {
         $cp = new Net::IP( $ip );
         if ( $cp )
         {
-            $self->upsert_asn_range( $bid, $cp->ip, $cp->last_ip, $asn, 0 );
+            $rv += $self->upsert_asn_range( $bid, $cp->ip, $cp->last_ip, $asn );
         }
         else
         {
             print STDERR "Cannot parse cidr $ip\n";
         }
     }
-    return undef;
+    return $rv;
 }
 
 sub
@@ -417,7 +458,6 @@ upsert_asn_range
     my $lower_ip = shift;
     my $upper_ip = shift;
     my $asn = shift;
-    my $fetch = shift || 0;
 
     my ($rv,$lt,$ut,$lip,$uip,$ltt,$utt);
 
@@ -442,15 +482,17 @@ upsert_asn_range
 
         if ( $lt && $ut )
         {
-            print STDERR "Ignoring $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n";
-            return undef;
+            print STDERR "Ignoring $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n"
+                if $self->verbose;
+            return 0;
         }
         # No PUBLIC at all, quietly ignore
         return undef
             if $lt && $ut;
 
         # Mixture
-        print STDERR "Investigating $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n";
+        print STDERR "Investigating $lower_ip($ltt/$lt) - $upper_ip($utt/$ut)\n"
+            if $self->verbose;
 
         my ($basecidr,$slip,$ulip,@l,$c,$cp);
 
@@ -467,22 +509,18 @@ upsert_asn_range
                 return undef;
             }
 
-            #$slip = new Net::IP( $basecidr->ip. '/'. ( $basecidr->mask + 1 ) );
-            #$ulip = new Net::IP( $basecidr->last_ip. '/'. ( $basecidr->mask + 1 ) );
-
-            #$self->upsert_asn_range( $bid, $slip->ip, $slip->last_ip, $asn, 0 );
-            #$self->upsert_asn_range( $bid, $ulip->ip, $ulip->last_ip, $asn, 0 );
-
             $self->_upsert_asn_cidr( $bid, $asn,
                                 $basecidr->ip. '/'. ( $basecidr->mask + 1 ),
                                 $basecidr->last_ip. '/'. ( $basecidr->mask + 1 ) );
-            print STDERR "Split range to larger mask\n";
+            print STDERR "Split range to larger mask\n"
+                if $self->verbose;
         }
         else
         {
             # normal stuff
             $self->_upsert_asn_cidr( $bid, $asn, @l );
-            print STDERR "Split range to cidr set\n";
+            print STDERR "Split range to cidr set\n"
+                if $self->verbose;
         }
         return undef;
     }
@@ -498,14 +536,7 @@ upsert_asn_range
             undef, $bid, $lower_ip, $upper_ip, $asn );
     $self->db_warn;
 
-    if ($fetch)
-    {
-        $rv = $self->asndbh->selectrow_hashref( "select * from asn_range where lower_ip = ? and upper_ip = ?",
-                            undef, $lower_ip, $upper_ip );
-        $self->db_warn;
-    }
-
-    return $rv;
+    return 1;
 }
 
 sub
@@ -534,57 +565,36 @@ add_asn
 }
 
 sub
-know_asn
-{
-    my $self = shift;
-    my $hash = shift;
-
-    my ( $batch, $asn, $cc, $desc, $note ) = @_;
-
-    if ( exists $hash->{$asn} )
-    {
-        if ( $hash->{$asn}->{'batch_id'} != $batch )
-        {
-            $self->asndbh->do( 'update asn_info set batch_id = ? where asn = ?', undef, $batch, $asn );
-            $self->db_warn;
-            $hash->{$asn}->{'batch_id'} = $batch;
-        }
-    }
-    else
-    {
-        $self->add_asn( $hash, $batch, $asn, $cc, $desc, $note );
-    }
-}
-
-
-sub
 _generate_all_asn_entry_queue
 {
     my $self = shift;
 
-    my ($allasn, $flushed, $asn, $blocks, $block, $ranges, $range, $queue, $cidr );
+    my ($allasn, $flushed, $asn, $set_entries, $set_entry, $ranges, $range, $setname, $set, $cidr, $source );
 
     # And now for simplicity we regenerate everything
     $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
-        $blocks = $self->_blocks_for_asn( $asn );
+        $set_entries = $self->_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
+        $source = __AS_str( $asn );
 
-        foreach $block( @$blocks )
+        foreach $set_entry( @$set_entries )
         {
-            $queue = $block->{'queue'};
+            $setname = $set_entry->{'setname'};
+            if ( ! ( $set = $self->require_valid_setname( $setname ) ) )
+            {
+                $self->print( "Skipping invalid set $setname for $asn" );
+                next;
+            }
 
-            # to ensure we don't wipe out previous work
-            # flush each queue the first block we meet
-            $flushed->{$queue} = $self->flush_ip_entries_for_queue( $queue )
-                if ! exists $flushed->{$queue};
+            $set->flush_set_source( $source );
 
             # add all the queue entries for these ranges
             foreach my $range( @$ranges )
             {
-                $self->main->AddIPEntriesForQueue( $queue, '', '',
+                $set->AddIPEntries( '', $source,
                          Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
             }
         }
@@ -592,61 +602,48 @@ _generate_all_asn_entry_queue
 }
 
 sub
-_fetch_all_asn_entry_queue
+_fetch_all_asn_entry_setnames
 {
     my $self = shift;
-    my $rv = $self->asndbh->selectall_arrayref( "select distinct(queue) from asn_q_entry order by queue",
+    my ($rv,@setnames);
+
+    $rv = $self->asndbh->selectall_arrayref( "select distinct(setname) from asn_set_entry order by setname",
                                               { Slice => {} } );
     $self->db_warn;
-    return $rv;
+    @setnames = map { $_->{'setname'}; } @$rv;
+    return wantarray ? @setnames : \@setnames;
 }
 
 sub
-_flush_all_asn_entry_queue
+_flush_all_asn_entry_setname
 {
     my $self = shift;
 
-    # Fetch all queues we place asn blocks into
-    my $blkq = $self->_fetch_all_asn_entry_queue(@_);
+    my ($setname,$set);
 
-    foreach( @$blkq )
+    foreach $setname( $self->_fetch_all_asn_entry_setnames )
     {
+        $set = $self->require_valid_setname( $setname );
 	# Flush all entries for this queue
-        $self->flush_ip_entries_for_queue( $_->{'queue'} );
+        $set->flush_set;
     }
     return;
 }
 
 sub
-_remove_asn_q_entry_ip_entries
+_add_asn_set_entry_ip_entries
 {
     my $self = shift;
     my $asn = shift;
-    my $queue = shift;
+    my $set = shift;
     my $ranges = shift || $self->_ranges_for_asn( $asn );
+
+    my $source = __AS_str( $asn );
 
     # add all the queue entries for these ranges
     foreach my $range( @$ranges )
     {
-        # Now get cidr set
-        $self->main->DeleteIPEntriesForQueue( $queue,
-                 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
-    }
-    return;
-}
-
-sub
-_add_asn_q_entry_ip_entries
-{
-    my $self = shift;
-    my $asn = shift;
-    my $queue = shift;
-    my $ranges = shift || $self->_ranges_for_asn( $asn );
-
-    # add all the queue entries for these ranges
-    foreach my $range( @$ranges )
-    {
-	$self->main->AddIPEntriesForQueue( $queue, '', '',
+	$set->AddIPEntries( '', $source,
 		 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     return;
@@ -657,36 +654,32 @@ _regenerate_all_asn_entry_queue
 {
     my $self = shift;
 
-    my ($allasn, $flushed, $asn, $blocks, $block, $ranges, $range, $queue, $cidr );
+    my ($allasn, $flushed, $asn, $set_entries, $set_entry, $ranges, $range, $queue, $cidr );
 
     # And now for simplicity we regenerate everything
-    $self->_flush_all_asn_entry_queue;
+    $self->_flush_all_asn_entry_setname;
     $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
-        $blocks = $self->_blocks_for_asn( $asn );
+        $set_entries = $self->_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
 
-        foreach $block( @$blocks )
+        foreach $set_entry( @$set_entries )
         {
-            $self->_add_asn_q_entry_ip_entries( $asn, $block->{'queue'}, $ranges );
+            $self->_add_asn_set_entry_ip_entries( $asn, $set_entry->{'setname'}, $ranges );
         }
     }
 }
 
 sub
-apply_all_asn_queue
+apply_all_asn_set
 {
     my $self = shift;
 
-    my $blkq = $self->_fetch_all_asn_entry_queue;
-
     ## And now we can signal to reapply all those queues
-    foreach( @$blkq )
-    {
-        $self->main->_apply_these_queues( $_->{'queue'} );
-    }
+    $self->main->_apply_these_queues( $self->_fetch_all_asn_entry_setnames );
+    return;
 }
 
 sub
@@ -704,7 +697,54 @@ __ip_is_private
            );
 }
 
+#################################################################
+#################################################################
 
+sub
+_ensure_known_asn
+{
+    my $self = shift;
+
+    my ( $asn, $cc, $desc, $note ) = @_;
+
+    my $hash = $self->_known;
+    my $batch = $self->_bid;
+
+    if ( exists $hash->{$asn} )
+    {
+        if ( $hash->{$asn}->{'batch_id'} != $batch )
+        {
+            $self->asndbh->do( 'update asn_info set batch_id = ? where asn = ?', undef, $batch, $asn );
+            $self->db_warn;
+            $hash->{$asn}->{'batch_id'} = $batch;
+        }
+    }
+    else
+    {
+        $self->add_asn( $hash, $batch, $asn, $cc, $desc, $note );
+    }
+}
+
+sub
+parse_line
+{
+    my $self = shift;
+    my $line = shift;
+
+    my ($lower,$upper,$asn,$cc,$desc) = split /\s+/, $line, 5;
+
+    # ensure we know about this asn this load
+    $self->_ensure_known_asn( $asn, $cc, $desc, '' );
+
+    my $rv = $self->upsert_asn_range( $self->_bid, $lower, $upper, $asn, 0 );
+    $self->_loadcnt( $self->_loadcnt + $rv );
+
+    return $rv;
+}
+
+
+#################################################################
+#################################################################
 ## bulkload an ASN file.
 ## format of file is assumed to be a tab-sep
 ##
@@ -719,65 +759,35 @@ _asnfileload
 {
     my $self = shift;
 
-    my ( $file,$fh, $bid,$line,$allasn,$allasnblock,
-        $retired, $row, $lower,$upper,$asn,$cc,$desc);
+    $self->_bid( $self->_allocate_bid( $self->filename || ''  ) );
+    $self->_loadcnt( 0 );
+    $self->_known( $self->_select_all_asn );; # all known asn as hash keyed by asn
 
-    $file = $self->filename;
+    $self->load( @_ );
+    
+    # and update the bid with the row count
+    $self->_update_bid( $self->_bid, $self->_loadcnt );
 
-    if ( ! -f $file )
-    {
-        # huh ?
-        print STDERR "File $file does not exist\n";
-        return undef;
-    }
-    # look into using /usr/share/perl5/IO/Uncompress/AnyUncompress.pm
-    # perl-IO-Compress
-    #         my $z = new IO::Uncompress::AnyUncompress $input [OPTS]
-    #         or die "IO::Uncompress::AnyUncompress failed: $AnyUncompressError\n";
-    if ( ! ( $fh = IO::File->new( $file ) ) )
-    {
-        print STDERR "Unable to open file $file\n";
-        return undef;
-    }
-
-    $bid = $self->_allocate_bid( $file );
-
-    $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
-
-    while( defined ( $line = $fh->getline ) )
-    {
-        chomp $line;
-        ($lower,$upper,$asn,$cc,$desc) = split /\s+/, $line, 5;
-
-        # ensure we know about this asn this load
-        $self->know_asn( $allasn, $bid, $asn, $cc, $desc, '' );
-
-        $self->upsert_asn_range( $bid, $lower, $upper, $asn, 0 );
-
-    }
-    $fh->close;
-
-    return 1;
+    return $self->_loadcnt;
 }
+
 
 sub
 asnload
 {
     my $self = shift;
 
-    my ( $file,$fh, $bid,$line,$allasn,$allasnblock,
-        $retired, $row, $lower,$upper,$asn,$cc,$desc);
+    $self->validate_params;
 
-
-    $self->_asnfileload
+    $self->_asnfileload( @_ )
         || return undef;
 
     ## Now deal with the consequences of this load
     #
     # * If an AS has gone, all blocks for that AS must go
-    #
+
     print STDERR "Old ASN cleanup - begins\n";
-    $self->_asncleanup( $bid );
+    $self->_asncleanup( $self->_bid );
     print STDERR "Old ASN cleanup - completes\n";
 
     # And now for simplicity we regenerate everything
@@ -786,7 +796,7 @@ asnload
     print STDERR "Regenerate all queue entries for ASN entries - completes\n";
 
     # and reapply ???
-    $self->apply_all_asn_queue
+    $self->apply_all_asn_set
         if $self->apply;
 
     return;
@@ -820,7 +830,7 @@ asncleanup
 {
     my $self = shift;
 
-    my $bid = $self->_fetch_last_bid;
+    my $bid = $self->_fetch_last_good_bid;
 
     return $self->_asncleanup( $bid );
 }
@@ -834,7 +844,7 @@ asnbuild
     $self->_regenerate_all_asn_entry_queue;
 
     # and reapply ???
-    $self->apply_all_asn_queue
+    $self->apply_all_asn_set
         if $self->apply;
 }
 
@@ -844,13 +854,13 @@ _remove_asn
     my $self  = shift;
     my $asn   = shift;
 
-    my $blocks = $self->_blocks_for_asn( $asn );
+    my $set_entries = $self->_set_entries_for_asn( $asn );
     my $ranges = $self->_ranges_for_asn( $asn );
 
-    foreach my $block( @$blocks )
+    foreach my $set_entry( @$set_entries )
     {
-        # removes ip_entries and asn_q_entry entry
-        $self->_unblockasnqueue( $asn, $block->{'queue'}, 1, $ranges );
+        # removes ip_entries and asn_set_entry entry
+        $self->_unblockasnqueue( $asn, $set_entry->{'setname'}, 1, $ranges );
     }
 
     # and finally remove the asn_info
@@ -877,7 +887,7 @@ _unblockasnqueue
                  Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     # and remove the block
-    $self->asndbh->do( 'delete from asn_q_entry where asn = ? and queue = ?', undef, $asn, $queue )
+    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and queue = ?', undef, $asn, $queue )
         if $delete;
     $self->db_warn;
 
@@ -889,7 +899,7 @@ _asnadd
 {
     my $self  = shift;
     my $asninfo   = shift;
-    my $queueinfo = shift;
+    my $setinfo = shift;
     my $note  = shift || '';
 
     my ($asnblock);
@@ -897,32 +907,31 @@ _asnadd
     print STDERR "_asnadd: Entry\n";
 
     # create internal queue if not exists
-    $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
     if ($asnblock)
     {
-        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " already exists\n" );
+        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " already exists\n" );
     }
 
     # we don't return anything from this insert, so ...
-    $asnblock = $self->asndbh->do( 'insert into asn_q_entry(asn,queue,note) values(?,?,?)',
-                    undef, $asninfo->{'asn'}, $queueinfo->{'queue'}, $note );
+    $asnblock = $self->asndbh->do( 'insert into asn_set_entry(asn,setname,note) values(?,?,?)',
+                    undef, $asninfo->{'asn'}, $setinfo->setname, $note );
     $self->db_warn;
 
     if (!$asnblock)
     {
-        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. " failed\n" );
+        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " failed\n" );
     }
     # create internal queue if not exists
-    $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
     print Dumper( $asnblock );
 
-    # create asn_q_entry row
-    $self->_add_asn_q_entry_ip_entries( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    # create asn_set_entry row
+    $self->_add_asn_set_entry_ip_entries( $asninfo->{'asn'}, $setinfo );
 
-    $self->main->_apply_these_queues( $queueinfo->{'queue'} )
+    $self->main->_apply_these_queues( $setinfo->setname )
         if $self->apply;
-
 }
 
 sub
@@ -930,36 +939,39 @@ _asnremove
 {
     my $self  = shift;
     my $asninfo   = shift;
-    my $queueinfo = shift;
+    my $setinfo = shift;
     my $note  = shift || '';
 
     my ($asnblock);
     print STDERR "_asnremove: Entry\n";
 
     # create internal queue if not exists
-    $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
-    $self->die( "No queue entry for ". $asninfo->{'asn'}. '/'. $queueinfo->{'queue'}. "\n" )
+    $self->die( "No queue entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. "\n" )
         if ! $asnblock;
 
     # create internal queue if not exists
-    $asnblock = $self->_fetch_asn_q_entry_for_queue( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
     print Dumper( $asnblock );
 
-    # create asn_q_entry row
-    $self->_remove_asn_q_entry_ip_entries( $asninfo->{'asn'}, $queueinfo->{'queue'} );
+    # remove any ip_entries in the set for this asn
+    $setinfo->flush_set_source( __AS_str( $asninfo->{'asn'} ) );
 
-    $self->main->_apply_these_queues( $queueinfo->{'queue'} )
+    # remove asn_set_entry rows
+    $self->_remove_asn_set_entry( $asninfo->{'asn'}, $setinfo->setname );
+
+    $self->main->_apply_these_queues( $setinfo->setname )
         if $self->apply;
 
 
 }
 
 sub
-_asnqentry
+_asnsetentry
 {
     my $self = shift;
-    my $queue = shift;
+    my $set = shift;
 
     my ($asn, $asninfo, $rv);
 
@@ -975,8 +987,8 @@ _asnqentry
         print Dumper($asninfo);
 
         $rv &&= $self->remove
-              ? $self->_asnremove( $asninfo, $queue )
-              : $self->_asnadd( $asninfo, $queue );
+              ? $self->_asnremove( $asninfo, $set )
+              : $self->_asnadd( $asninfo, $set );
     }
     return $rv;
 }
@@ -986,7 +998,7 @@ asnblock
 {
     my $self = shift;
     $self->remove( 0 );
-    return $self->asnqentry( @_ );
+    return $self->asnsetentry( @_ );
 }
 
 
@@ -995,29 +1007,29 @@ asnunblock
 {
     my $self = shift;
     $self->remove( 1 );
-    return $self->asnqentry( @_ );
+    return $self->asnsetentry( @_ );
 }
 
 
 sub
-asnqentry
+asnsetentry
 {
     my $self = shift;
 
     # we require an asn and a queue name
-    my ($asninfo,$queue,$rv);
+    my ($asninfo,$set,$rv);
 
-    $queue = $self->require_valid_setname;
+    $set = $self->require_valid_setname;
 
     $self->die( "No ASN provided either as --asn XXXX or parameters\n" )
         if ! defined $self->_asn && ! scalar(@_);
 
     $rv = 1;
 
-    $rv &&= $self->_asnqentry( $queue, $self->_asn )
+    $rv &&= $self->_asnsetentry( $set, $self->_asn )
         if defined $self->_asn;
 
-    $rv &&= $self->_asnqentry( $queue, @_ )
+    $rv &&= $self->_asnsetentry( $set, @_ )
         if scalar( @_ );
 
     return $rv;
@@ -1073,30 +1085,30 @@ separately as asncleanup and asnbuild.
 =head2 asncleanup
 
 Perform a prune of all non-current batch_id entries in asn_info
-and asn_q_entry.
+and asn_set_entry.
 
 =head2 asnbuild
 
-Flush and rebuild all queues referenced in asn_q_entry with the
+Flush and rebuild all queues referenced in asn_set_entry with the
 current data from the asn_entry table.
 
 
-=head2 asnqentry (asnblock/asnunblock)
+=head2 asnsetentry (asnblock/asnunblock)
 
 Converts all asn_range records for the supplied ASN into CIDR-based
 items and adds them to the supplied Q.
 
 Addition to a queue,
 
-    ipsetmgr --command asnqentry --queue q_asn_block [--asn XXXX] [ XXX, ...]
+    ipsetmgr --command asnsetentry --setname q_asn_block [--asn XXXX] [ XXX, ...]
 
-    ipsetmgr --command asnblock  --queue q_asn_block [--asn XXXX] [ XXX, ...]
+    ipsetmgr --command asnblock    --setname q_asn_block [--asn XXXX] [ XXX, ...]
 
 and removal
 
-    ipsetmgr --command asnqentry  --queue q_asn_block --remove [--asn XXXX] [ XXX, ...]
+    ipsetmgr --command asnsetentry --setname q_asn_block --remove [--asn XXXX] [ XXX, ...]
 
-    ipsetmgr --command asnunblock --queue q_asn_block [--asn XXXX] [ XXX, ...]
+    ipsetmgr --command asnunblock  --setname q_asn_block [--asn XXXX] [ XXX, ...]
 
 At least one ASN must be supplied in all cases.
 
@@ -1112,7 +1124,7 @@ would use this information to ensure private space was not routed to the
 outside world this status is not appropriate within the border. To avoid problems
 there
 
-    ipsetmgr --command asnq1918 --queue q_asn_xcpt_1918
+    ipsetmgr --command asnq1918 --setname q_asn_xcpt_1918
 
 The other special is to handle Private Use ASNs as defined in RFC1930 and RFC6996.
 As with private IP space, these are specifically border control issues and normal

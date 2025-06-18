@@ -29,8 +29,8 @@ package App::IPSetMgr::Commands::SBLDrop;
 
 $App::IPSetMgr::Commands::SBLDrop::VERSION = '1.0';
 
-use App::IPSetMgr::Commands::base_fileload;
-use base qw(App::IPSetMgr::Commands::base_fileload);
+use App::IPSetMgr::Commands::base_fileload_for_set;
+use base qw(App::IPSetMgr::Commands::base_fileload_for_set);
 
 use App::IPSetMgr::Util::IP;
 
@@ -125,7 +125,7 @@ validate_params
     
     # Set source if not provided
     $self->source( 'sbldrop' )
-	    if ! $self->source;
+	    if ! defined $self->source;
         
     return $self->SUPER::validate_params;
 }

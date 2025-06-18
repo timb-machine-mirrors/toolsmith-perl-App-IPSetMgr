@@ -22,6 +22,7 @@ use App::IPSetMgr::Commands::base;
 use base qw(App::IPSetMgr::Commands::base);
 
 use App::IPSetMgr::Util::IP;
+use App::IPSetMgr::Util::Progress;
 
 use IO::File;
 
@@ -38,14 +39,7 @@ new
     my $protoverse = shift;
     my $class      = ref($protoverse) || $protoverse;
 
-    my $self = $class->SUPER::new( shift || {},
-                @_,
-
-                '_set'   => undef,
-            );
-
-    return undef
-        if ! $self->main;
+    my $self = $class->SUPER::new( shift || {}, @_ );
 
     return $self;
 }
@@ -62,13 +56,7 @@ parse_line
     my $self = shift;
     my $line = shift;
 
-    my (@b,$ip);
-
-    @b = split /\s+/, $line;
-    return 0
-        if ! ( $ip = App::IPSetMgr::Util::IP->new( $b[0] ) );
-  
-    return ($ip,'');
+    return undef;
 }
 
 
@@ -78,12 +66,7 @@ load_line
     my $self = shift;
     my $line = shift;
 
-    my ($ip,$comment) = $self->parse_line( $line );
-    return 0
-        if ! $ip;
-
-    # Should now have everything
-    return $self->_set->AddIPEntries( $comment, $self->source || '', $ip );
+    my $rv = $self->parse_line( $line );
 }
 
 sub
@@ -91,16 +74,11 @@ load_from_fh
 {
     my $self = shift;
     my $fh = shift;
-    my $progress = shift;
+    my $showprogress = shift;
 
-    my($fname,$line,$cnt,$work,$rv,$pp,$pstr);
+    my($fname,$line,$cnt,$work,$rv,$pp,$pstr,$progress);
 
-    $pstr = [
-        "|\r",
-        "/\r",
-        "-\r",
-        "\\\r",
-        ];
+    $progress = new App::IPSetMgr::Util::Progress;
 
     $work = $cnt = 0;
     $self->dbh->begin_work;
@@ -115,16 +93,13 @@ load_from_fh
         $rv = $self->load_line( $line );
         $work += $rv;
         $cnt  += $rv;
-        if ($work>1000) # ticks about right
+        $progress->progress
+            if $showprogress;
+        if ($work>100)
         {
             $self->dbh->commit;
             $self->dbh->begin_work;
             $work = 0;
-            if ($progress)
-            {
-                print STDERR $pstr->[$pp++];
-                $pp &= 0x03;
-            }
         }
     };
     $self->dbh->commit;
@@ -181,13 +156,11 @@ validate_params
 {
     my $self = shift;
     
-    $self->_set( $self->require_valid_setname );
-    
     # require filenames of some sort
     $self->die( "No filenames supplied" )
 	    if (! $self->filename ) && ( ! scalar(@_) );
 	
-	return $self->SUPER::validate_params;
+    return $self->SUPER::validate_params;
 }
 
 sub
