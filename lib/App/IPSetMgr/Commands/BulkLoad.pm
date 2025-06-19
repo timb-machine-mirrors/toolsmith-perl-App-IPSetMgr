@@ -23,12 +23,6 @@ use base qw(App::IPSetMgr::Commands::base_fileload_for_set);
 
 use App::IPSetMgr::Util::IP;
 
-use IO::File;
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
-
 #################################################################
 #################################################################
 
@@ -41,9 +35,6 @@ new
     my $self = $class->SUPER::new( shift || {},
                 @_,
             );
-
-    return undef
-        if ! $self;
 
     # And install command handler
     $self->main->add_command_handlers( $self,

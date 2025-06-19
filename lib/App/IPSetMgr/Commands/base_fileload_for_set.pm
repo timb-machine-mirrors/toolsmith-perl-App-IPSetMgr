@@ -23,12 +23,6 @@ use base qw(App::IPSetMgr::Commands::base_fileload);
 
 use App::IPSetMgr::Util::IP;
 
-use IO::File;
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
-
 #################################################################
 #################################################################
 
@@ -43,9 +37,6 @@ new
 
                 '_set'   => undef,
             );
-
-    return undef
-        if ! $self->main;
 
     return $self;
 }

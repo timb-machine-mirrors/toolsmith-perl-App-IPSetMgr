@@ -34,12 +34,6 @@ use base qw(App::IPSetMgr::Commands::base_fileload_for_set);
 
 use App::IPSetMgr::Util::IP;
 
-use IO::File;
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
-
 #################################################################
 #################################################################
 
@@ -57,9 +51,6 @@ new
 
             }
 	    );
-
-    return undef
-        if ! $self;
 
     $self->_json->relaxed(1);
 

@@ -18,17 +18,13 @@ package App::IPSetMgr::Commands::base_fileload;
 
 $App::IPSetMgr::Commands::base_fileload::VERSION = '1.0';
 
-use App::IPSetMgr::Commands::base;
-use base qw(App::IPSetMgr::Commands::base);
+use App::IPSetMgr::base;
+use base qw(App::IPSetMgr::base);
 
 use App::IPSetMgr::Util::IP;
 use App::IPSetMgr::Util::Progress;
 
 use IO::File;
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -180,9 +176,6 @@ load
 
 #################################################################
 #################################################################
-##
-##
-
 
 1;
 

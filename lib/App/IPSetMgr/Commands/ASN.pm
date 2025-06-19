@@ -22,14 +22,9 @@ use App::IPSetMgr::Commands::base_fileload;
 use base qw(App::IPSetMgr::Commands::base_fileload);
 
 use File::Basename;
-use IO::File;
 
 use Net::IP;
 use Net::CIDR ':all';
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -42,12 +37,6 @@ new
 
     my $self = $class->SUPER::new( shift || {}, @_,
             {
-            # For access to parent properties/methods (like dbh)
-            # MUST be present on init
-            'main'      => undef,
-            'verbose'   => 0,
-            'debug'     => 0,
-
             # We maintain our own distinct DB as maintainance
             # can cause the file lock to be held for a long time
             # It will only be the smaller number of actioned asn
@@ -64,9 +53,6 @@ new
 
             }
             );
-
-    return undef
-        if ! $self->main;
 
     $self->main->AddOptions( {
             'asndatabase=s'     => undef,
@@ -112,11 +98,6 @@ new
 
 #################################################################
 #################################################################
-##
-
-
-sub die { my $self = shift; return $self->main->die(@_); }
-sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
 
 
 #################################################################
@@ -697,6 +678,24 @@ __ip_is_private
            );
 }
 
+sub
+_show_asnblock
+{
+    my $self = shift;
+    my $asnblock = shift;
+    print join( ' ', $asnblock->{'asn'}, $asnblock->{'setname'}, $asnblock->{'note'} ),"\n";
+    return;
+}
+
+sub
+_show_asn_info
+{
+    my $self = shift;
+    my $i = shift;
+    print join( ' ', $i->{'asn'}, $i->{'country'}, $i->{'owner'}, $i->{'note'} ),"\n";
+    return;
+}
+
 #################################################################
 #################################################################
 
@@ -925,7 +924,7 @@ _asnadd
     }
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
-    print Dumper( $asnblock );
+    $self->_show_asnblock( $asnblock );
 
     # create asn_set_entry row
     $self->_add_asn_set_entry_ip_entries( $asninfo->{'asn'}, $setinfo );
@@ -953,7 +952,7 @@ _asnremove
 
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
-    print Dumper( $asnblock );
+    $self->_show_asnblock( $asnblock );
 
     # remove any ip_entries in the set for this asn
     $setinfo->flush_set_source( __AS_str( $asninfo->{'asn'} ) );
@@ -984,7 +983,7 @@ _asnsetentry
         $self->die( "No asn $asn found\n" )
             if !$asninfo;
 
-        print Dumper($asninfo);
+        $self->_show_asn_info( $asninfo );
 
         $rv &&= $self->remove
               ? $self->_asnremove( $asninfo, $set )

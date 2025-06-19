@@ -35,8 +35,8 @@ use App::IPSetMgr::Source;
 use Module::Pluggable
     search_path => 'App::IPSetMgr::Commands',
     sub_name => '_subcmds',
-    except => ['App::IPSetMgr::Commands::base',
-                'App::IPSetMgr::Commands::base_fileload' ],
+    except => [ 'App::IPSetMgr::Commands::base_fileload',
+                'App::IPSetMgr::Commands::base_fileload_for_set' ],
     #instantiate => 'new',
     require => 1,
     inner => 0,
@@ -133,8 +133,10 @@ new
 
         'loop'          => undef,
 
+        # A array of Command objects that handle one or more commands
         '_handlers'     => [],
 
+        # a hash of commands and linking info to the above command objects
         '_cmds'         => {},
 
         '_sources'      => [],
@@ -947,7 +949,7 @@ _source_as_object
     my $self = shift;
     my $row = shift;
     return App::IPSetMgr::Source->new( 'main', $self,
-                'params', $self->_source_params_decode( $row->{'params_j'} ),
+                'params'        => $self->_source_params_decode( $row->{'params_j'} ),
                 $row,
                 # defaults if not set in params
                 'debug'         => $self->debug,

@@ -30,21 +30,17 @@ package App::IPSetMgr::Set;
 
 $App::IPSetMgr::Set::VERSION = '1.0';
 
-use Class::Accessorize::All;
-use base qw(Class::Accessorize::All);
+use App::IPSetMgr::base
+use base qw(App::IPSetMgr::base);
 
 use DBI;
 
 use File::Basename;
 
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
-
 #################################################################
 #################################################################
 ##
-## We require that the new be passed the primary db queue record
+## We require that the new be passed the primary db set record
 ## which will contain the reference info to open the entries
 ## db for this set
 
@@ -56,12 +52,6 @@ new
 
     my $self = $class->SUPER::new( shift || {}, @_,
             {
-            # For access to parent properties/methods (like dbh)
-            # MUST be present on init
-            'main'      => undef,
-            'verbose'   => 0,
-            'debug'     => 0,
-
             'setname'   => undef,
             'database'  => undef,
 
@@ -74,36 +64,9 @@ new
             );
 
     return undef
-        if ! $self->main;
-
-    return undef
         if $self->setname !~ m/^[\w_]+$/;
 
     return $self;
-}
-
-#################################################################
-#################################################################
-##
-## Some elements are always retrieved from the parent
-
-sub die         { my $self = shift; return $self->main->die(@_); }
-
-sub print       { my $self = shift; return $self->main->print(@_); }
-sub newtimer    { my $self = shift; return $self->main->newtimer(@_); }
-sub endtimer    { my $self = shift; return $self->main->endtimer(@_); }
-
-#################################################################
-#################################################################
-
-sub
-Dump
-{
-    my $self = shift;
-    my $d = Data::Dumper->new([$self], ['Set']);
-    $d->Indent( 2 );
-    $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
-    return $d->Dump;
 }
 
 #################################################################
@@ -341,8 +304,7 @@ DeleteIPEntries
 
     foreach my $ip( @_ )
     {
-        print STDERR "Failed inputs ", Dumper(\@_)
-            if ! $ip;
+        next if ! $ip;
         ($ip, $pure, $family) = __pure_ip_family( $ip );
         $self->delete_entry_by_orig_ip( $pure );
     }
@@ -480,7 +442,6 @@ _apply_these_queues
                         'maxsize' => $queue->{'count_v4'} || 0,
                         'explicit_max' => $queue->{'maxelem_v4'} || 0,
                         );
-        #print STDERR Dumper( $apply );
         print STDERR "start set 4 \n";
         $apply4->start_new_set;
         print STDERR "apply set 4 \n";
@@ -498,7 +459,6 @@ _apply_these_queues
                         'maxsize' => $queue->{'count_v6'} || 0,
                         'explicit_max' => $queue->{'maxelem_v6'} || 0,
                         );
-        #print STDERR Dumper( $apply6 );
         $apply6->start_new_set;
         $self->_apply_queue_family( $queue, '6', $apply6 );
         $apply6->finish_new_set;

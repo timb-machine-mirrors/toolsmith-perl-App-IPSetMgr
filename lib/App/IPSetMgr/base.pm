@@ -2,28 +2,34 @@
 #################################################################
 #################################################################
 
-
 use strict;
 
-
 #################################################################
 #################################################################
 ##
-## class for ASN specifics
+## This is a base class for any modules used as
+##
+##  * Supplier
+##  * Command
+##  * Consumer
+##
+## modules.
 ##
 #################################################################
 #################################################################
 
-package App::IPSetMgr::Commands::base;
+package App::IPSetMgr::base;
 
-$App::IPSetMgr::Commands::base::VERSION = '1.0';
+$App::IPSetMgr::base::VERSION = '1.0';
 
 use Class::Accessorize::All;
 use base qw(Class::Accessorize::All);
 
-#use Data::Dumper;
-#$Data::Dumper::Indent = 1;
-#$Data::Dumper::Sortkeys = 1;
+use Devel::StackTrace;
+
+use Data::Dumper;
+$Data::Dumper::Indent = 1;
+$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -37,7 +43,7 @@ new
     my $self = $class->SUPER::new( shift || {}, @_,
             {
             # For access to parent properties/methods (like dbh)
-            # MUST be present on init
+            # main MUST be present on init
             'main'      => undef,
             'verbose'   => 0,
             'debug'     => 0,
@@ -45,14 +51,28 @@ new
             }
             );
 
-    return undef
-        if ! $self->main;
+    # We handle object creation failure here as a
+    # systemic failure and die with stacetrace
+    # Upper layers need not worry about this
+    if ( ! $self || ! $self->main )
+    {
+        my $trace = Devel::StackTrace->new->as_string;
+        MAIN::die "No main reference supplied during object creation - $class\n\n$trace\n";
+        # Never returns
+    }
 
-#   # And install command handled
+#   Command modules can install commands in the main object
+#
 #   $self->main->add_command_handlers( $self,
 #       {
 #       # add commands as paired "command" => "method",
 #       } );
+#
+#   # And also install command line options
+#
+#   $self->main->AddOptions( {
+#       'mycmdlineopt=s'     => undef,
+#        } );
 
     return $self;
 }
@@ -61,16 +81,25 @@ new
 #################################################################
 ##
 ## Some elements are always retrieved from the parent
+## Basic properties are read only.
+## Overidding this should be done with care.
 
+
+## 
+sub interactive { my $self = shift; return $self->main->interactive; }
+sub dbh         { my $self = shift; return $self->main->dbh; }
+sub filename    { my $self = shift; return $self->main->filename; }
+sub apply       { my $self = shift; return $self->main->apply; }
+sub remove      { my $self = shift; return $self->main->remove; }
+sub source      { my $self = shift; return $self->main->source; }
+sub format      { my $self = shift; return $self->main->format; }
+
+## common methods we should use in the parent
 sub die         { my $self = shift; return $self->main->die(@_); }
-sub interactive { my $self = shift; return $self->main->interactive(@_); }
-sub dbh         { my $self = shift; return $self->main->dbh(@_); }
-sub filename    { my $self = shift; return $self->main->filename(@_); }
-sub apply       { my $self = shift; return $self->main->apply(@_); }
-sub remove      { my $self = shift; return $self->main->remove(@_); }
-sub source      { my $self = shift; return $self->main->source(@_); }
-sub format      { my $self = shift; return $self->main->format(@_); }
 sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
+sub print       { my $self = shift; return $self->main->print(@_); }
+sub newtimer    { my $self = shift; return $self->main->newtimer(@_); }
+sub endtimer    { my $self = shift; return $self->main->endtimer(@_); }
 
 
 #################################################################
@@ -79,8 +108,12 @@ sub require_valid_setname { my $self = shift; return $self->main->require_valid_
 sub
 Dump
 {
+    # We have a standard Dump routine rather that use a direct Dumper
+    # This allows us to filter out the 'main' reference during dump
+    # which would otherwise cause it to output details of our parent
+    # and every child object it has
     my $self = shift;
-    my $d = Data::Dumper->new([$self], ['Input']);
+    my $d = Data::Dumper->new([$self], [ref($self)]);
     $d->Indent( 2 );
     $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
     return $d->Dump;
@@ -117,7 +150,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Command::base> - base class for additional commands
+B<App::IPSetMgr::base> - base class for all commands, inputs and outputs
 
 =head1 VERSION
 

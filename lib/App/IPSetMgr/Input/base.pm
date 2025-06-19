@@ -16,17 +16,13 @@ package App::IPSetMgr::Input::base;
 
 $App::IPSetMgr::Input::base::VERSION = '1.0';
 
-use Class::Accessorize::All;
-use base qw(Class::Accessorize::All);
+use App::IPSetMgr::base;
+use base qw(App::IPSetMgr::base);
 
 #use File::Basename;
 #use File::Watch;
 #
 #use Time::HiRes qw( gettimeofday tv_interval );
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -39,17 +35,12 @@ new
 
     my $self = $class->SUPER::new( shift || {}, @_,
         {
-
-            'verbose'           => 0,
-            'debug'             => 0,
-
-            'main'              => undef,
-
             'src'               => undef,
             'comment'           => undef,
 
             # and where does it go
-            'queue'             => undef,
+            'setname'           => undef,
+            '_set'              => undef,
 
             # Default handler will either use the whole line after chomping,
             # or perform split on whitespace
@@ -57,9 +48,6 @@ new
             '_fh'               => undef,
 
         } );
-
-    return undef
-        if ! $self->main;
 
     return $self;
 }
@@ -78,17 +66,6 @@ fail
     my $fail = shift;
     $self->print( @_ );
     exit $fail;
-}
-
-
-sub
-Dump
-{
-    my $self = shift;
-    my $d = Data::Dumper->new([$self], ['Input']);
-    $d->Indent( 2 );
-    $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
-    return $d->Dump;
 }
 
 sub
