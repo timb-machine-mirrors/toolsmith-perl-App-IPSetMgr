@@ -110,12 +110,12 @@ load_named_file
 
     foreach $fname( @_ )
     {
-        $self->die( "File does not exist - $fname" )
+        $self->fail( "File does not exist - $fname" )
             if ! -f $fname;
 
         $fh = IO::File->new( $fname, 'r' );
 
-        $self->die( "Unable to open file $fname" )
+        $self->fail( "Unable to open file $fname - $!" )
             if ! $fh;
 
         print STDERR "Loading $fname\n";
@@ -153,7 +153,7 @@ validate_params
     my $self = shift;
     
     # require filenames of some sort
-    $self->die( "No filenames supplied" )
+    $self->fail( "No filenames supplied" )
 	    if (! $self->filename ) && ( ! scalar(@_) );
 	
     return $self->SUPER::validate_params;

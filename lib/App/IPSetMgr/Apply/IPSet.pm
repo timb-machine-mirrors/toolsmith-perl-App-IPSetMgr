@@ -69,7 +69,7 @@ _out
     my $line = shift;
     #    print STDERR "$line\n"
     #    if $self->debug;
-    $self->_fh->print( $line. "\n" ) || die "Failed to output $line - ";
+    $self->_fh->print( $line. "\n" ) || $self->fail( "Failed to output $line - $!" );
 }
 
 sub
@@ -197,7 +197,7 @@ start
     my $cmd = $bulk ? '|ipset restore' : '|ipset - >/dev/null';
     #my $cmd = $bulk ? '>/var/cache/ipsetmgr/'. $self->name : '|ipset - >/dev/null';
 
-    $self->_fh( new IO::File( $cmd ) ) || die "Failed to open $cmd - ";
+    $self->_fh( new IO::File( $cmd ) ) || $self->fail( "Failed to open $cmd - $!" );
 
     return $self->_fh;
 }

@@ -101,7 +101,7 @@ validate_params
 {
     my $self = shift;
 
-    $self->die( "format must be ipset or ipt" )
+    $self->fail( "format must be ipset or ipt" )
         if $self->format ne 'ipset' && $self->format ne 'ipt';
         
     return $self->SUPER::validate_params;

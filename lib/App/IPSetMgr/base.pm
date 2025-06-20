@@ -25,8 +25,6 @@ $App::IPSetMgr::base::VERSION = '1.0';
 use Class::Accessorize::All;
 use base qw(Class::Accessorize::All);
 
-use Devel::StackTrace;
-
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
 $Data::Dumper::Sortkeys = 1;
@@ -52,12 +50,16 @@ new
             );
 
     # We handle object creation failure here as a
-    # systemic failure and die with stacetrace
-    # Upper layers need not worry about this
+    # systemic failure and exit with stacetrace
+    # Sub-classes need not worry about this
+    # and can rely on a valid $self
     if ( ! $self || ! $self->main )
     {
+        # Late load since this shouldn't happen
+        use Devel::StackTrace;
         my $trace = Devel::StackTrace->new->as_string;
-        MAIN::die "No main reference supplied during object creation - $class\n\n$trace\n";
+        print STDERR "No main reference supplied during object creation - $class\n\n$trace\n";
+        exit 1;
         # Never returns
     }
 
@@ -95,7 +97,7 @@ sub source      { my $self = shift; return $self->main->source; }
 sub format      { my $self = shift; return $self->main->format; }
 
 ## common methods we should use in the parent
-sub die         { my $self = shift; return $self->main->die(@_); }
+sub fail        { my $self = shift; return $self->main->fail(@_); }
 sub require_valid_setname { my $self = shift; return $self->main->require_valid_setname(@_); }
 sub print       { my $self = shift; return $self->main->print(@_); }
 sub newtimer    { my $self = shift; return $self->main->newtimer(@_); }

@@ -118,7 +118,7 @@ preflight_check
         #
         if ( ( $asn !~ m/^(asn?)?(\d+)/i ) )
         {
-            $self->die( "ASN must be supplied as AS12345 or 12345\n" );
+            $self->fail( "ASN must be supplied as AS12345 or 12345\n" );
         }
         $self->_asn( $2 );
         $self->_asnstr( 'AS'.$2 );
@@ -910,7 +910,7 @@ _asnadd
 
     if ($asnblock)
     {
-        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " already exists\n" );
+        $self->fail( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " already exists\n" );
     }
 
     # we don't return anything from this insert, so ...
@@ -920,7 +920,7 @@ _asnadd
 
     if (!$asnblock)
     {
-        $self->die( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " failed\n" );
+        $self->fail( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " failed\n" );
     }
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
@@ -947,7 +947,7 @@ _asnremove
     # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
-    $self->die( "No queue entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. "\n" )
+    $self->fail( "No queue entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. "\n" )
         if ! $asnblock;
 
     # create internal queue if not exists
@@ -980,7 +980,7 @@ _asnsetentry
     {
         # verify asn
         $asninfo = $self->_fetch_asn( $asn );
-        $self->die( "No asn $asn found\n" )
+        $self->fail( "No asn $asn found\n" )
             if !$asninfo;
 
         $self->_show_asn_info( $asninfo );
@@ -1020,7 +1020,7 @@ asnsetentry
 
     $set = $self->require_valid_setname;
 
-    $self->die( "No ASN provided either as --asn XXXX or parameters\n" )
+    $self->fail( "No ASN provided either as --asn XXXX or parameters\n" )
         if ! defined $self->_asn && ! scalar(@_);
 
     $rv = 1;

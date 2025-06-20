@@ -30,7 +30,7 @@ package App::IPSetMgr::Set;
 
 $App::IPSetMgr::Set::VERSION = '1.0';
 
-use App::IPSetMgr::base
+use App::IPSetMgr::base;
 use base qw(App::IPSetMgr::base);
 
 use DBI;
@@ -55,7 +55,7 @@ new
             'setname'   => undef,
             'database'  => undef,
 
-            'dbh'       => undef,
+            'setdbh'    => undef,
 
             '_count_v4' => undef,
             '_count_v6' => undef,
@@ -77,35 +77,35 @@ preflight_check
 {
     my $self = shift;
 
-    my ($dbh,$identity);
+    my ($setdbh,$identity);
 
     # just in case it was already set
-    $dbh = $self->dbh;
+    $setdbh = $self->setdbh;
 
-    if ( ! $dbh )
+    if ( ! $setdbh )
     {
         # by definition, we have a directory already to create these in.
         # Also the parent has ensured a clean database name
 
-        $dbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
+        $setdbh = DBI->connect( 'dbi:SQLite:dbname='.  $self->database,
                                 '', '',
                                 { RaiseError => 0, PrintError => 0, AutoCommit => 1 },
                                 );
-        if ($dbh)
+        if ($setdbh)
         {
             # OK, now we know about it
-            $self->set( 'dbh', $dbh );
+            $self->setdbh( $setdbh );
 
             # For sanity we store a single identity record in this db.
-            $dbh->do( 'create table if not exists identity( setname text unique not null);' );
+            $setdbh->do( 'create table if not exists identity( setname text unique not null);' );
             $self->db_warn;
 
             # Check we have an identity record, and that it matches
 
-            my $identity = $self->dbh->selectrow_hashref( "select * from identity limit 1", undef );
+            my $identity = $self->setdbh->selectrow_hashref( "select * from identity limit 1", undef );
             if ($identity)
             {
-                $self->die( join( ' ', 'Set',
+                $self->fail( join( ' ', 'Set',
                             $self->setname,
                             'database file has incorrect identity -',
                             $identity->{'setname'},
@@ -116,11 +116,11 @@ preflight_check
             else
             {
                 # New db, store the identity
-                $dbh->do( 'insert into identity( setname ) values( ? )', undef, $self->setname );
+                $setdbh->do( 'insert into identity( setname ) values( ? )', undef, $self->setname );
                 $self->db_warn( 'Unable to insert identity record for set - '. $self->setname, 1 );
             }
 
-            $dbh->do( 'create table if not exists ip_entries(
+            $setdbh->do( 'create table if not exists ip_entries(
                 ip_addr text not null,
                 ip_orig text,
                 ip_family text,
@@ -130,26 +130,25 @@ preflight_check
                 );' );
 
             $self->db_warn;
-            $dbh->do( 'create unique index if not exists ip_addr_idx on ip_entries( ip_addr );' );
+            $setdbh->do( 'create unique index if not exists ip_addr_idx on ip_entries( ip_addr );' );
             $self->db_warn;
-            $dbh->do( 'create unique index if not exists ip_orig_idx on ip_entries( ip_orig );' );
+            $setdbh->do( 'create unique index if not exists ip_orig_idx on ip_entries( ip_orig );' );
             $self->db_warn;
-            $dbh->do( 'create index if not exists src_idx on ip_entries( ip_src );' );
+            $setdbh->do( 'create index if not exists src_idx on ip_entries( ip_src );' );
             $self->db_warn;
 
         }
         else
         {
-            $self->print( 'Unable to open set database ', $self->database, ' - ', $DBI::errstr );
-            $self->die;
+            $self->fail( 'Unable to open set database '. $self->database. ' - '. $DBI::errstr );
         }
     }
     else
     {
-        # Already got dbh ?
-        $self->die( 'db already connected during preflight' );
+        # Already got setdbh ?
+        $self->fail( 'db already connected during preflight - '. $self->Dump );
     }
-    return $dbh;
+    return $setdbh;
 }
 
 
@@ -163,10 +162,10 @@ sub
 db_warn
 {
     my $self = shift;
-    if ( $self->dbh->errstr )
+    if ( $self->setdbh->errstr )
     {
-        print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n";
-        $self->die if $_[1];
+        print STDERR "DB: ", ($_[0] || ''), $self->setdbh->errstr, "\n";
+        $self->fail if $_[1];
     }
 }
 
@@ -181,7 +180,7 @@ _regen_counts
 {
     my $self = shift;
 
-    my $row = $self->dbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries group by ip_family",
+    my $row = $self->setdbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries group by ip_family",
                   'ip_family', undef );
     $self->db_warn;
 
@@ -242,7 +241,7 @@ find_ip
     my $self = shift;
     my $pure = shift;
 
-    my $rv = $self->dbh->selectrow_hashref( "select from ip_entries where ip_addr = ?", undef, $pure );
+    my $rv = $self->setdbh->selectrow_hashref( "select from ip_entries where ip_addr = ?", undef, $pure );
     $self->db_warn( "Unable to find_ip( ". $self->setname. ", $pure ) ", 1 );
 
     return $rv;
@@ -264,7 +263,7 @@ flush_set
 {
     my $self = shift;
 
-    $self->dbh->do( "delete from ip_entries" );
+    $self->setdbh->do( "delete from ip_entries" );
     $self->db_warn( "Unable to flush_set( ". $self->setname. " ) ", 1 );
 
     return 1;
@@ -276,7 +275,7 @@ flush_set_source
     my $self = shift;
     my $src = shift;
 
-    $self->dbh->do( "delete from ip_entries where ip_src = ?", undef, $src );
+    $self->setdbh->do( "delete from ip_entries where ip_src = ?", undef, $src );
     $self->db_warn( "Unable to flush_set_source( ". $self->setname. ", $src ) ", 1 );
 
     return 1;
@@ -289,7 +288,7 @@ delete_entry_by_orig_ip
     my $self = shift;
     my $ip = shift;
 
-    $self->dbh->do( "delete from ip_entries where ip_orig = ?", undef, $ip );
+    $self->setdbh->do( "delete from ip_entries where ip_orig = ?", undef, $ip );
     $self->db_warn( "Unable to delete ip_entries( ". $self->setname. ", $ip ) ", 1 );
 
     return;
@@ -325,7 +324,7 @@ AddIPEntries
     {
         ($ip, $pure, $family) = __pure_ip_family( $ip );
 
-        $self->dbh->do( "insert into ip_entries( ip_addr, ip_orig, ip_family, ip_src, ip_comment)
+        $self->setdbh->do( "insert into ip_entries( ip_addr, ip_orig, ip_family, ip_src, ip_comment)
                         values(?,?,?,?,?) on conflict (ip_addr) do nothing", undef,
                     $pure, $ip, $family, $src, $comment );
 
@@ -342,7 +341,7 @@ counts_by_family
 
     my ($row,$rv);
 
-    $row = $self->dbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries group by ip_family",
+    $row = $self->setdbh->selectall_hashref( "select ip_family,count(*) as count from ip_entries group by ip_family",
                   'ip_family', undef );
     $self->db_warn;
     $rv = {
@@ -363,7 +362,7 @@ _fetch_queue_ip_entries
     my $offset = shift;
 
     my $t0 = $self->newtimer;
-    #my $rows = $self->dbh->selectall_arrayref(
+    #my $rows = $self->setdbh->selectall_arrayref(
     #    "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr limit 1000 offset ?",
     #    { Slice => {} }, $queue, $family, $offset );
     my ($rows);
@@ -373,7 +372,7 @@ _fetch_queue_ip_entries
         return undef;
     }
 
-    $rows = $self->dbh->selectall_arrayref(
+    $rows = $self->setdbh->selectall_arrayref(
         "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
         { Slice => {} }, $queue, $family );
     my $elapsed = $t0->elapsed;

@@ -50,12 +50,7 @@ use Module::Pluggable
     inner => 0,
     ;
 
-use Pod::Usage;
-
-use Devel::StackTrace;
-
 use JSON;
-
 use DBI;
 
 use File::Basename;
@@ -209,18 +204,21 @@ DESTROY
 }
 
 sub
-die
+fail
 {
     my $self = shift;
     if ($self->debug)
     {
-        my $trace = Devel::StackTrace->new;
-        die shift. "\n". $trace;
+        # Late load since it may never be used
+        use Devel::StackTrace;
+        my $trace = Devel::StackTrace->new->as_string;
+        print STDERR shift. "\n". $trace;
     }
     else
     {
-        die shift;
+        print STDERR shift. "\n";
     }
+    exit 1;
 }
 
 sub
@@ -310,11 +308,11 @@ run
     $self->command( 'list' )
         if ! $self->command;
 
-    $self->die( 'Unknown command '.$self->command )
+    $self->fail( 'Unknown command '.$self->command )
         if ! exists $self->_cmds->{$self->command};
 
     # Now initialise stuff
-    $self->preflight_check() || $self->die( "Unable to open DB" );
+    $self->preflight_check() || $self->fail( "Unable to open DB - $!" );
 
     # and preflight for everybody else
     foreach( @{$self->_handlers} )
@@ -332,7 +330,7 @@ run
     #$cmd->{'handler'}->main( undef );
     #print Dumper($cmd->{'handler'});
     #print $cmd->{'handler'}->Dump;
-    $cmd->{'handler'}->$method( @ARGV );
+    $cmd->{'handler'}->$method( @_ );
     $self->endtimer( $timer, " - completed method $method" );
 
     return;
@@ -476,7 +474,7 @@ db_warn
     if ( $self->dbh->errstr )
     {
         print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n";
-        $self->die if $_[1];
+        $self->fail if $_[1];
     }
 }
 
@@ -497,11 +495,11 @@ _init_dir
 
     my $parent = dirname($dir);
 
-    $self->die( "Cannot create $desc directory as parent does not exist\n" )
+    $self->fail( "Cannot create $desc directory as parent does not exist\n" )
         if ! -d $parent;
 
     mkdir $dir, 0700;
-    $self->die( "Cannot create $desc directory" )
+    $self->fail( "Cannot create $desc directory - $!" )
         if ! -d $dir;
 }
 
@@ -526,7 +524,7 @@ preflight_check
             $gotdir = ( -d $dir );
             if ( ! $self->init )
             {
-                $self->die( $gotdir
+                $self->fail( $gotdir
                    ? "Database does not exist and --init not specified\n"
                    : "Directory for database ($dir) does not exist and --init not specified\n"
                    );
@@ -535,7 +533,7 @@ preflight_check
             {
                 $self->_init_dir( dirname($self->database), 'database' );
             }
-            $self->die( "Directory for database ($dir) does not exist\n" )
+            $self->fail( "Directory for database ($dir) does not exist\n" )
                 if ! $gotdir;
         }
 
@@ -575,7 +573,7 @@ preflight_check
         }
         else
         {
-            $self->die( "Unable to open database - ", $DBI::errstr );
+            $self->fail( "Unable to open database - ". $DBI::errstr );
             exit 1;
         }
         $self->set( 'dbh', $dbh );
@@ -642,7 +640,7 @@ _new_set_obj_from_db_row
 
     my ($set,$setname);
 
-    $self->die( "Invalid setname $setname in set record". Dumper( $row ) )
+    $self->fail( "Invalid setname $setname in set record". Dumper( $row ) )
         if ! __valid_setname( $setname = $row->{'setname'} );
 
     $set = new App::IPSetMgr::Set(
@@ -656,6 +654,7 @@ _new_set_obj_from_db_row
     
     # since we always place these in the known sets, do it immediately
     $self->_sets->{$set->setname} = $set;
+    # and run the preflight for the set
     $set->preflight_check;
     return $set;
 }
@@ -822,10 +821,10 @@ require_valid_setname
     my $self = shift;
     my $setname = shift || $self->setname;
 
-    $self->die( 'No set name supplied' )
+    $self->fail( 'No set name supplied' )
         if ! defined $setname;
 
-    $self->die( 'Unknown setname - '. $setname )
+    $self->fail( 'Unknown setname - '. $setname )
         if ! exists $self->_sets->{$setname};
 
     return $self->_sets->{$setname};
@@ -840,7 +839,7 @@ require_valid_setname
 ## Each receives the remaining @ARGV as @_
 ##
 ## Should return 0 on success
-## non-zero on failure (or exit via die)
+## non-zero on failure (or exit via fail)
 ##
 #################################################################
 #################################################################
@@ -877,9 +876,9 @@ addset
 {
     my $self = shift;
 
-    $self->die( 'No set name supplied' )
+    $self->fail( 'No set name supplied' )
         if ! $self->setname;
-    $self->die( 'Set already exists' )
+    $self->fail( 'Set already exists' )
         if exists $self->_sets->{$self->setname};
 
     my $rv = $self->_create_set_record( $self->setname, $self->comment );
@@ -937,7 +936,7 @@ _source_params_decode
     $json = JSON->new;
     $json->relaxed(1);
 
-    $self->die( "Params are not JSON formatted\n" )
+    $self->fail( "Params are not JSON formatted\n" )
         if ! ( $rv = $json->decode( $params ) );
 
     return $rv;
@@ -1002,7 +1001,7 @@ define_source
 
     # name must not already exist
     $name = $self->name;
-    $self->die( "Source named $name already exists\n" )
+    $self->fail( "Source named $name already exists\n" )
         if ( $src = $self->_fetch_source_by_name( $name ) );
 
     # if queue is named it must exist
@@ -1010,16 +1009,16 @@ define_source
         if $self->setname;
 
     $handler = $self->handler;
-    $self->die( "Input handler not defined\n" )
+    $self->fail( "Input handler not defined\n" )
         if ! $self->handler;
     # Is it known ?
-    $self->die( "Unknown input handler - ". $self->handler )
+    $self->fail( "Unknown input handler - ". $self->handler )
         if ! ( $handler = $self->_known_input_handler( $self->handler ) );
 
     # Need validated params
     $params_j = $self->params;
     # and does it convert to perl ?
-    $params = $self->_source_params_decode( $params_j ); # dies if valid
+    $params = $self->_source_params_decode( $params_j ); # fails if valid
 
     # For convenience we will overlay all unset
     $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,
@@ -1062,7 +1061,7 @@ _set_source_active
 
     # name must not already exist
     $name = $self->name;
-    $self->die( "Source named $name does not exist\n" )
+    $self->fail( "Source named $name does not exist\n" )
         if ! ( $src = $self->_fetch_source_by_name( $name ) );
 
     $self->dbh->do( "update sources set active = ? where name = ?", {}, $v, $name );
@@ -1089,6 +1088,37 @@ list_sources
 #################################################################
 #################################################################
 
+sub
+poddy
+{
+    my $self = shift;
+    use Pod::Usage;
+    pod2usage(@_);
+}
+
+###############################################################
+###############################################################
+##
+## do the "modulino" thing if not being loaded as a module
+
+__main() if not caller();
+
+sub
+__main
+{
+
+    my $app = App::IPSetMgr::Core->new();
+
+    $app->Getopts or $app->poddy(2);
+    $app->poddy(1) if $app->help;
+    $app->poddy(-exitval => 0, -verbose => 2) if $app->man;
+
+    $app->run( @ARGV );
+}
+
+#################################################################
+#################################################################
+
 1;
 
 #################################################################
@@ -1098,7 +1128,7 @@ __END__
 
 =head1 NAME
 
-B<ipsetmgr> - manage ip blocking
+B<ipsetmgr> - manage and publich sets of IP/CIDR
 
 =head1 SYNOPSIS
 
