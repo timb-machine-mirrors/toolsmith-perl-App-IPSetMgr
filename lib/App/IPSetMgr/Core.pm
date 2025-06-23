@@ -28,8 +28,6 @@ use App::IPSetMgr::Util::Timer;
 use App::IPSetMgr::Util::IP;
 
 use App::IPSetMgr::Set;
-use App::IPSetMgr::Apply;
-use App::IPSetMgr::Apply::IPSet;
 use App::IPSetMgr::Source;
 
 use Module::Pluggable
@@ -46,6 +44,14 @@ use Module::Pluggable
     search_path => 'App::IPSetMgr::Input',
     sub_name => '_inpmods',
     except => ['App::IPSetMgr::Input::base'],
+    require => 1,
+    inner => 0,
+    ;
+
+use Module::Pluggable
+    search_path => 'App::IPSetMgr::Consumer',
+    sub_name => '_consumermods',
+    except => ['App::IPSetMgr::Consumer::base'],
     require => 1,
     inner => 0,
     ;
@@ -103,7 +109,7 @@ new
             # should check this for mode
             'remove'            => 0,
 
-            # To define entries in a db queue entity
+            # To define entries in a db set entity
             'setname=s'         => undef,
 
             'comment=s'         => '',
@@ -111,6 +117,8 @@ new
 
             'handler=s'         => undef,
             'name=s'            => undef,
+
+            'consumer=s'        => undef,
 
             'params=s'          => undef,
 
@@ -153,7 +161,7 @@ new
             'addset'    => 'addset',
             'newset'    => 'addset',
 
-            'apply'     => 'apply_queues',
+            'apply'     => 'apply_sets',
 
             'define'    => 'define_source',
             'enable'    => 'enable_source',
@@ -179,21 +187,29 @@ new
     $self->_handlers( \@subs );
 
     # Fetch all input source handlers
-    my (@inps,$inp,$bn,%ihash);
-    foreach $inp( $self->_inpmods )
-    {
-        #print STDERR "Input found $inp\n";
-        $bn = $inp;
-        $bn =~ s/.*://;
-        $ihash{$inp} = $inp;
-        $ihash{$bn} = $inp;
-    }
-    $self->_inputs( \%ihash );
+    $self->_inputs( __mods_to_handler_hash( $self->_inpmods ) );
+    $self->_consumers( __mods_to_handler_hash( $self->_consumermods ) );
 
     #print STDERR Dumper( \%ihash );
 
     return $self;
 }
+
+sub
+__mods_to_handler_hash
+{
+    # Fetch all input source handlers
+    my ($inp,$bn,%ihash);
+    foreach $inp( @_ )
+    {
+        $bn = $inp;
+        $bn =~ s/.*://;
+        $ihash{$inp} = $inp;
+        $ihash{$bn} = $inp;
+    }
+    return \%ihash;
+}
+
 
 sub
 DESTROY
@@ -570,6 +586,17 @@ preflight_check
             $self->db_warn('failed to create index source_name_idx on table sources',1);
 
             # Now init some sets
+            # consumers
+            $dbh->do( 'create table if not exists consumers(
+                handler text not null,
+                setname text not null,
+                params_j text,
+                active integer default 0
+                );' );
+            $self->db_warn('failed to create table consumers',1);
+            $dbh->do( 'create unique index if not exists consumer_handler_setname_idx on consumers( handler, setname );' );
+            $self->db_warn('failed to create index consumer_handler_setname_idx on table consumers',1);
+
         }
         else
         {
@@ -755,60 +782,6 @@ _apply_queue_family
     return;
 }
 
-sub
-_apply_these_queues
-{
-    my $self = shift;
-
-    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply4, $apply6 );
-
-    foreach $nm( @_ )
-    {
-        $queue = $self->fetch_queue( $nm, 1 );
-
-        if ( ! $queue || ! $queue->{'queue'} )
-        {
-            print STDERR "Unknown queue - $nm\n";
-            next;
-        }
-
-        print STDERR "QUEUE: ", Dumper( $queue );
-
-        ## TODO: how to work with shared queues (nft) ??
-        #
-        $apply4 = App::IPSetMgr::Apply::IPSet->new(
-                        'name' => $queue->{'queue_v4'},
-                        'family' => '4',
-                        'maxsize' => $queue->{'count_v4'} || 0,
-                        'explicit_max' => $queue->{'maxelem_v4'} || 0,
-                        );
-        #print STDERR Dumper( $apply );
-        print STDERR "start set 4 \n";
-        $apply4->start_new_set;
-        print STDERR "apply set 4 \n";
-        $self->_apply_queue_family( $queue, '4', $apply4 );
-        print STDERR "finish set 4 \n";
-        $apply4->finish_new_set;
-        undef $apply4;
-
-        print STDERR "Now for V6\n";
-
-
-        $apply6 = App::IPSetMgr::Apply::IPSet->new(
-                        'name' => $queue->{'queue_v6'},
-                        'family' => '6',
-                        'maxsize' => $queue->{'count_v6'} || 0,
-                        'explicit_max' => $queue->{'maxelem_v6'} || 0,
-                        );
-        #print STDERR Dumper( $apply6 );
-        $apply6->start_new_set;
-        $self->_apply_queue_family( $queue, '6', $apply6 );
-        $apply6->finish_new_set;
-        undef $apply6;
-
-    }
-}
-
 
 #################################################################
 #################################################################
@@ -830,6 +803,94 @@ require_valid_setname
     return $self->_sets->{$setname};
 }
 
+sub
+_known_consumer_handler
+{
+    my $self = shift;
+    my $nm = shift;
+    #print STDERR "_known_consumer_handler: ",Dumper( $self->_consumers );
+    return $self->_consumers->{$nm} || undef;
+}
+
+sub
+_new_consumer
+{
+    my $self = shift;
+    my $handler = shift;
+    my $setname = shift;
+    my $params = shift;
+
+    my ($class,$set);
+
+    # set must exist
+    $set = ref($setname) ? $setname : $self->_require_valid_setname( $setname );
+
+    # Must not already exist
+    #
+    $handler = $self->handler;
+    $self->fail( "Consumer handler not defined\n" )
+        if ! $self->handler;
+    # Is it known ?
+    $self->fail( "Unknown consumer handler - ". $self->handler )
+        if ! ( $handler = $self->_known_consumer_handler( $self->handler ) );
+
+
+    # params must be valid json
+    # does not return if invalid
+    $self->_json_params_decode( $params );
+
+    # Need validated params
+    $params_j = $self->params;
+    # and does it convert to perl ?
+    $params = $self->_json_params_decode( $params_j ); # fails if valid
+
+    # For convenience we will overlay all unset
+    $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,
+        {
+        'name'          => $name,
+        'handler'       => $handler,
+        'source'        => $self->source,
+        'comment'       => $self->comment,
+        'queue'         => $self->queue,
+        'filename'      => $self->filename,
+        } );
+
+    #print STDERR "Params is now ", Dumper( $params );
+    $params_j = $json->encode( $params );
+    #print STDERR "Params as json $params_j\n";
+
+
+
+}
+
+sub
+_db_consumer_to_object
+{
+    my $self = shift;
+    my $row = shift;
+    my ($consumer);
+
+    # Create new object based on handler as class
+
+    return $consumer;
+}
+
+sub
+fetch_set_consumers
+{
+    my $self = shift;
+    my $set = shift;
+
+                handler text not null,
+                setname text not null,
+                params_j text,
+                active integer default 0
+
+    $rows = $self->dbh->selectall_arrayref( "SELECT * from consumers where setname = ?", { Slice => {} }, $set->setname );
+    $self->db_warn( "Unable to fetch consumers for ". $set->setname );
+
+    # convert
+}
 
 #################################################################
 #################################################################
@@ -883,6 +944,12 @@ addset
 
     my $rv = $self->_create_set_record( $self->setname, $self->comment );
 
+    if ( $rv && $self->consumer )
+    {
+        # They have also nominated a consumer
+        $self->_new_consumer( $self->consumer, $self->setname, $self->params );
+    }
+
     print STDERR $rv->Dump
         if $rv;
 
@@ -890,31 +957,37 @@ addset
 }
 
 sub
-apply_queues
+apply_sets
 {
     my $self = shift;
 
-    my %applied;
+    my ($sname,$set,@sets);
 
-    if ( $self->queue )
+    foreach $sname( $self->setname, @_ )
     {
-        if ( $self->queue eq 'ALL' )
+        next if ! length($sname);
+        if ( $sname eq 'ALL' )
         {
-            my $queues = $self->_fetch_all_queues;
-            $self->_apply_these_queues( map { $applied{$_->{'queue'}} = 1; $_->{'queue'}; } @$queues );
+            push @sets, values %{$self->_sets};
         }
         else
         {
-            $self->_apply_these_queues( $self->queue );
-            $applied{$self->queue} = 1;
+            $set = $self->require_valid_setname( $sname );
+            push @sets, $set;
         }
     }
-    foreach(@_)
+
+    $self->fail( "No valid setnames provided" )
+        if ! scalar( @sets );
+
+
+    my %applied;
+    foreach $set( @sets )
     {
         # silently skip if already handled
-        next if exists $applied{$_};
-        $self->_apply_these_queues( $_ );
-        $applied{$_} = 1;
+        next if exists $applied{$set->setname};
+        $set->apply_set;
+        $applied{$set->setname} = 1;
     }
 
     return 0;
@@ -924,13 +997,36 @@ apply_queues
 #################################################################
 
 sub
-_source_params_decode
+_json_params_encode
+{
+    my $self = shift;
+    my $params = shift || {};
+
+    my ($json,$rv);
+    # We have a perl structure
+    # convert to JSON or return undef
+    #
+    $json = JSON->new;
+    $json->relaxed(1);
+
+    # for requirements of storage the item must be a plain hash
+    $self->fail( "Params are not a hash\n" )
+        if ref($rv) ne 'HASH';
+    $self->fail( "Params are not JSON encodable\n" )
+        if ! ( $rv = $json->encode( $params ) );
+
+    return $rv;
+}
+
+sub
+_json_params_decode
 {
     my $self = shift;
     my $params = shift || '{}';
+    my $encode = shift || 0;
 
     my ($json,$rv);
-    # We have a text field that should be JSON.
+    # We have a text field that should be formatted as JSON.
     # convert to perl or return undef
     #
     $json = JSON->new;
@@ -938,6 +1034,10 @@ _source_params_decode
 
     $self->fail( "Params are not JSON formatted\n" )
         if ! ( $rv = $json->decode( $params ) );
+
+    # If we are syntax checking and want the sanitised result
+    return $self->_json_params_encode( $rv )
+        if $encode;
 
     return $rv;
 }
@@ -948,7 +1048,7 @@ _source_as_object
     my $self = shift;
     my $row = shift;
     return App::IPSetMgr::Source->new( 'main', $self,
-                'params'        => $self->_source_params_decode( $row->{'params_j'} ),
+                'params'        => $self->_json_params_decode( $row->{'params_j'} ),
                 $row,
                 # defaults if not set in params
                 'debug'         => $self->debug,
@@ -1004,7 +1104,7 @@ define_source
     $self->fail( "Source named $name already exists\n" )
         if ( $src = $self->_fetch_source_by_name( $name ) );
 
-    # if queue is named it must exist
+    # if set is named it must exist
     $self->require_valid_setname
         if $self->setname;
 
@@ -1018,7 +1118,7 @@ define_source
     # Need validated params
     $params_j = $self->params;
     # and does it convert to perl ?
-    $params = $self->_source_params_decode( $params_j ); # fails if valid
+    $params = $self->_json_params_decode( $params_j ); # fails if valid
 
     # For convenience we will overlay all unset
     $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,

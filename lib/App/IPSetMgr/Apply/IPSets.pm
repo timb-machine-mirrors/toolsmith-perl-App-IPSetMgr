@@ -7,7 +7,7 @@ use strict;
 #################################################################
 #################################################################
 ##
-## IPSet version of Apply
+## IPSets version of Apply
 ##
 ##
 ## CAUTION
@@ -28,8 +28,8 @@ use strict;
  
 package App::IPSetMgr::Apply::IPSet;
 
-use App::IPSetMgr::Apply;
-use base qw(App::IPSetMgr::Apply);
+use App::IPSetMgr::Apply::base;
+use base qw(App::IPSetMgr::Apply::base);
 
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
@@ -43,6 +43,7 @@ new
 
     my $self = $class->SUPER::new( {}, @_, {},
         {
+
         'type'          => 'ipset',
         'family'        => '4',
         'debug'         => 0,
@@ -54,6 +55,10 @@ new
         'outq'          => undef,
         '_fh'           => undef,
         '_finish'       => undef,
+
+        # ipset names
+        'q_4'           => undef,
+        'q_6'           => undef,
         }
         );
 
@@ -73,7 +78,7 @@ _out
 }
 
 sub
-_q_flush
+_set_flush
 {
     my $self = shift;
     foreach(@_)
@@ -83,7 +88,7 @@ _q_flush
 }
 
 sub
-_q_destroy
+_set_destroy
 {
     my $self = shift;
     foreach(@_)
@@ -93,10 +98,11 @@ _q_destroy
 }
 
 sub
-_simple_ensure_q
+_simple_ensure_set
 {
     my $self = shift;
-    my $qname = shift;
+    my $setname = shift;
+    my $family = shift;
 
     # This exists to ensure we can swap, but
     # there is a problem with the -exist
@@ -107,24 +113,26 @@ _simple_ensure_q
 
     my $cmd = join( ' ',
         'create',
-        $qname,
+        $setname,
         'hash:net family',
-        ($self->family eq '4') ? 'inet':'inet6',
+        ($family eq '4') ? 'inet':'inet6',
         '-exist' );
-    print STDERR "simple_q: $cmd\n";
+    print STDERR "simple_set: $cmd\n";
     system( "ipset $cmd >/dev/null 2>/dev/null" );
 }
 
 sub
-_q_create
+_calculate_set_size
 {
     my $self = shift;
-    my $qname = shift;
+    my $count = shift;
+    my $expansion = shift || 65536;
+    my $explicit_max = shift || 0;
 
-    my ($e,$m,$maxelem,$mod,$halfmod);
+    my ($e,$maxelem,$mod,$halfmod);
 
 
-    if ( $self->explicit_max )
+    if ( $explicit_max )
     {
         $maxelem = $self->explicit_max;
     }
@@ -136,38 +144,47 @@ _q_create
 
         # How much room to allow for expansion
         # 
-        $e = $self->expansion;
+        $e = $expansion;
         $e = $mod
             if $e < $mod;
         # and make it modulo $mod;
         $e = int($e / $mod) * $mod;
 
-        if ( $self->maxsize < $halfmod )
+        if ( $count < $halfmod )
         {
             $maxelem = $mod;
         }
         else
         {
-            $maxelem = ( (int($self->maxsize / $mod) + 1 ) * $mod ) + $e;
+            $maxelem = ( (int($count / $mod) + 1 ) * $mod ) + $e;
         }
     }
-    #print STDERR "Maxelem: $maxelem - ",Dumper( $self );
+    return $maxelem;
+}
+
+sub
+_set_create
+{
+    my $self = shift;
+    my $setname = shift;
+    my $family = shift;
+    my $maxelem = shift;
 
     my $cmd = join( ' ',
         'create',
-        $qname,
+        $setname,
         'hash:net family',
         ($self->family eq '4') ? 'inet':'inet6',
         'maxelem',
         $maxelem,
         #'-exist -quiet' );
         '-exist' );
-    print STDERR "_q_create $cmd\n";
+    print STDERR "_set_create $cmd\n";
     $self->_out( $cmd );
 }
 
 sub
-_q_swap
+_set_swap
 {
     my $self = shift;
     my $q1 = shift;
@@ -176,7 +193,7 @@ _q_swap
 }
 
 sub
-start
+_start
 {
     my $self = shift;
 
@@ -217,32 +234,27 @@ start_new_set
     $self->outq( $self->name. '_new_'. $$ );
 
     # Ensure the eventual target exists ready for the swap
-    $self->_simple_ensure_q( $self->name );
-    #$self->_q_create( $self->name );
+    $self->_simple_ensure_set( $self->name );
+    #$self->_set_create( $self->name );
 
     # and create the work Q with required params
-    $self->_q_create( $self->outq );
+    $self->_set_create( $self->outq );
 
     # in case it already existed, flush it.
-    $self->_q_flush( $self->outq );
+    $self->_set_flush( $self->outq );
 
     return $self->_fh;
 }
 
 sub
-apply
+_apply_to_set
 {
     my $self = shift;
+    my $setname = shift;
 
-    return 0
-        if ! $self->outq;
-
-    $self->start
-        if ! $self->_fh;
-
-    foreach( @_ )
+    foreach( @$_[0] )
     {
-        $self->_out( "add ". $self->outq. " $_ -exist" );
+        $self->_out( "add ". $setname. " $_ -exist" );
     }
     return 1;
 }
@@ -267,10 +279,10 @@ finish_new_set
     if ($self->_fh)
     {
         # and make it live
-        $self->_q_swap( $self->outq, $self->name );
+        $self->_set_swap( $self->outq, $self->name );
 
         # and now we kill the non-live one.
-        $self->_q_destroy( $self->outq );
+        $self->_set_destroy( $self->outq );
 
         # and the file handle
         $self->_finish_core;
@@ -297,6 +309,85 @@ finish
     $self->_finish_core;
 
     return;
+}
+
+## override parent
+sub
+current_sizes
+{
+    my $self = shift;
+    my $counts = shift;
+    $self->_count_4( $counts->{'4'} );
+    $self->_count_6( $counts->{'6'} );
+    $self->_count( $counts->{'4'} + $counts->{'6'} );
+}
+
+sub
+_prepare_set_names
+{
+    my $self = shift;
+    my $temp = shift ? '_new_'. $$ : '';
+    $self->q_4( $self->setname. '_4'. $temp );
+    $self->q_6( $self->setname. '_6'. $temp );
+}
+
+sub
+prepare_load
+{
+    my $self = shift;
+    my $counts = shift;
+
+    $self->current_sizes( $counts )
+        if $counts;
+    $self->_prepare_set_names(1);
+
+
+    # Create a control handle
+    $self->_start( 1 );
+
+    # create sets
+    $self->_set_create( $self->q_4, '4', $self->_calculate_set_size( $self->_count_4 ) );
+    $self->_set_create( $self->q_6, '6', $self->_calculate_set_size( $self->_count_6 ) );
+
+}
+
+sub
+load_entries
+{
+    my $self = shift;
+    my $family = shift;
+    my $rows = shift;
+    # perform bulk load of rows.
+    # family should be '4' or '6'
+    $self->_apply_to_set( ($family eq '4' ) ? $self->q_4 : $self->q_6, $rows );
+}
+
+sub
+complete_load
+{
+    my $self = shift;
+    # perform post load steps
+    #
+    my ($oq4,$oq6);
+
+    $oq4 = $self->q_4;
+    $oq6 = $self->q_6;
+
+    # Reset to non-temp names
+    $self->_prepare_set_names(0);
+
+    # Need to ensure real queues exist for the swap operation
+    $self->_simple_ensure_set( $self->q_4, '4' );
+    $self->_simple_ensure_set( $self->q_6, '6' );
+
+    # And swap
+    $self->_set_swap( $oq4, $self->q_4 );
+    $self->_set_swap( $oq6, $self->q_6 );
+
+    # and now we kill the non-live ones.
+    $self->_set_destroy( $oq4 );
+    $self->_set_destroy( $oq6 );
+
 }
 
 

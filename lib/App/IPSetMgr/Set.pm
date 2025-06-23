@@ -354,10 +354,9 @@ counts_by_family
 
 
 sub
-_fetch_queue_ip_entries
+_fetch_ip_entries
 {
     my $self = shift;
-    my $queue = shift;
     my $family = shift;
     my $offset = shift;
 
@@ -373,8 +372,8 @@ _fetch_queue_ip_entries
     }
 
     $rows = $self->setdbh->selectall_arrayref(
-        "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
-        { Slice => {} }, $queue, $family );
+        "SELECT ip_orig from ip_entries where ip_family = ?",
+        { Slice => {} }, $family );
     my $elapsed = $t0->elapsed;
     print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
     $self->db_warn;
@@ -415,55 +414,60 @@ _apply_queue_family
 }
 
 sub
-_apply_these_queues
+fetch_set_consumers
+{
+    my $self = shift;
+    $self->consumers( $self->main->fetch_set_consumers( $self ) );
+}
+
+sub
+apply_set
 {
     my $self = shift;
 
-    my ($nm, $queue, $all, $cnt, $shared, $offset, $apply4, $apply6 );
+    my ($consumers,$consumer,$counts,$fetch);
 
-    foreach $nm( @_ )
+    # Who wants to know ?
+    $consumers = $self->consumers || $self->fetch_set_consumers;
+
+    # nothing to do ?
+    if ( ! scalar( @$consumers ) )
     {
-        $queue = $self->fetch_queue( $nm, 1 );
-
-        if ( ! $queue || ! $queue->{'queue'} )
-        {
-            print STDERR "Unknown queue - $nm\n";
-            next;
-        }
-
-        print STDERR "QUEUE: ", Dumper( $queue );
-
-        ## TODO: how to work with shared queues (nft) ??
-        #
-        $apply4 = App::IPSetMgr::Apply::IPSet->new(
-                        'name' => $queue->{'queue_v4'},
-                        'family' => '4',
-                        'maxsize' => $queue->{'count_v4'} || 0,
-                        'explicit_max' => $queue->{'maxelem_v4'} || 0,
-                        );
-        print STDERR "start set 4 \n";
-        $apply4->start_new_set;
-        print STDERR "apply set 4 \n";
-        $self->_apply_queue_family( $queue, '4', $apply4 );
-        print STDERR "finish set 4 \n";
-        $apply4->finish_new_set;
-        undef $apply4;
-
-        print STDERR "Now for V6\n";
-
-
-        $apply6 = App::IPSetMgr::Apply::IPSet->new(
-                        'name' => $queue->{'queue_v6'},
-                        'family' => '6',
-                        'maxsize' => $queue->{'count_v6'} || 0,
-                        'explicit_max' => $queue->{'maxelem_v6'} || 0,
-                        );
-        $apply6->start_new_set;
-        $self->_apply_queue_family( $queue, '6', $apply6 );
-        $apply6->finish_new_set;
-        undef $apply6;
-
+        $self->print( "Set ". $self->setname. " has no consumers\n" )
+            if $self->verbose;
+        return 0;
     }
+
+    # Get details
+    $counts = $self->counts_by_family;
+    foreach $consumer( $consumers )
+    {
+        # let them know what to look forward to
+        #
+        $consumer->current_sizes( $counts );
+    }
+    foreach $consumer( $consumers )
+    {
+        $consumer->prepare_load();
+    }
+
+    $fetch = $self->_fetch_ip_entries( '4', 0 );
+    foreach $consumer( $consumers )
+    {
+        $consumer->load_entries( '4', $fetch );
+    }
+    $fetch = $self->_fetch_ip_entries( '6', 0 );
+    foreach $consumer( $consumers )
+    {
+        $consumer->load_entries( '6', $fetch );
+    }
+
+    # 
+    foreach $consumer( $consumers )
+    {
+        $consumer->complete_load();
+    }
+
 }
 
 
