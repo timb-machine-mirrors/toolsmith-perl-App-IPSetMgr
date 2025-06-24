@@ -362,7 +362,7 @@ _fetch_ip_entries
     my $family = shift;
     my $offset = shift;
 
-    my $t0 = $self->newtimer;
+    my $t0 = $self->newtimer( '_fetch_ip_entries '.$self->setname. ' family '. $family );
     #my $rows = $self->setdbh->selectall_arrayref(
     #    "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr limit 1000 offset ?",
     #    { Slice => {} }, $queue, $family, $offset );
@@ -376,59 +376,26 @@ _fetch_ip_entries
     $rows = $self->setdbh->selectall_arrayref(
         "SELECT ip_orig from ip_entries where ip_family = ?",
         { Slice => {} }, $family );
-    my $elapsed = $t0->elapsed;
-    print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
+    $self->endtimer( $t0, "offset: $offset  rows: ", scalar(@$rows) );
     $self->db_warn;
     return scalar(@$rows) ? $rows : undef;
 }
 
 sub
-_apply_queue_family
+add_consumers
 {
     my $self = shift;
-    my $queue = shift;
-    my $family = shift;
-    my $applyto = shift;
-
-    my ( $sth, $rv, $cnt, $offset, $row, $rows );
-
-    # not got an efficient cursor-like limit/offset
-    # syntax worked out yet.
-    # will keep this code in preparation, but for
-    # now we let the fetch routine grab everything
-    # at once, and then nothing.
-    $offset = 0;
-
-    while( ( $rows = $self->_fetch_queue_ip_entries( $queue->{'queue'}, $family, $offset ) ) )
-    {
-        $offset += scalar( @$rows );
-        my $t0 = $self->newtimer;
-        while( ( $row = shift(@$rows) ) )
-        {
-            $applyto->apply( $row->{'ip_orig'} );
-        };
-        my $elapsed = $t0->elapsed;
-        print STDERR "Applied in $elapsed\n";
-    };
-    print STDERR "Return\n";
-
-    return;
-}
-
-sub
-add_consumer
-{
-    my $self = shift;
-    $self->consumers([])
-        if ! $self->consumers;
-    push @{$self->consumers}, @_;
+    my $l = $self->consumers || [];
+    push @$l, @_;
+    $self->consumers( $l );
 }
 
 sub
 fetch_set_consumers
 {
     my $self = shift;
-    $self->add_consumers( $self->main->fetch_set_consumers( $self ) );
+    $self->main->fetch_set_consumers( $self );
+    return $self->consumers;
 }
 
 sub
@@ -438,8 +405,19 @@ apply_set
 
     my ($consumers,$consumer,$counts,$fetch);
 
+    my $t0 = $self->newtimer( "Applying set: ". $self->setname );
+
     # Who wants to know ?
     $consumers = $self->consumers || $self->fetch_set_consumers;
+
+    if ( $self->debug )
+    {
+        use Data::Dumper;
+        foreach(@$consumers)
+        {
+            $self->print( $_->Dump );
+        }
+    }
 
     # nothing to do ?
     if ( ! scalar( @$consumers ) )
@@ -451,33 +429,34 @@ apply_set
 
     # Get details
     $counts = $self->counts_by_family;
-    foreach $consumer( $consumers )
+    foreach $consumer( @$consumers )
     {
         # let them know what to look forward to
         #
         $consumer->current_sizes( $counts );
     }
-    foreach $consumer( $consumers )
+    foreach $consumer( @$consumers )
     {
         $consumer->prepare_load();
     }
 
     $fetch = $self->_fetch_ip_entries( '4', 0 );
-    foreach $consumer( $consumers )
+    foreach $consumer( @$consumers )
     {
         $consumer->load_entries( '4', $fetch );
     }
     $fetch = $self->_fetch_ip_entries( '6', 0 );
-    foreach $consumer( $consumers )
+    foreach $consumer( @$consumers )
     {
         $consumer->load_entries( '6', $fetch );
     }
 
     # 
-    foreach $consumer( $consumers )
+    foreach $consumer( @$consumers )
     {
         $consumer->complete_load();
     }
+    $self->endtimer( $t0 );
 
 }
 

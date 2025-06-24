@@ -74,6 +74,9 @@ sub
 elapsed
 {
     my $self = shift;
+    use Data::Dumper;
+    print Dumper($self);
+
     $self->end
 	if ! $self->{'et'};
     return elapsed( $self->{'st'}, $self->{'et'} );

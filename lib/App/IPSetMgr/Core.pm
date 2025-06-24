@@ -89,7 +89,6 @@ new
 	    'timings'		=> 0,
 
             'database=s'        => '/var/lib/ipsetmgr/ipset.db',
-            'init|initalise'    => 0,
 
             # All use requires a sub-command
             'command|cmd|c=s'   => undef,
@@ -156,6 +155,8 @@ new
 
     $self->add_command_handlers( $self, {
 
+            'init'      => 'do_init',
+
             'list'      => 'set_list',
             'commands'  => 'command_list',
 
@@ -163,6 +164,8 @@ new
             'newset'    => 'addset',
 
             'apply'     => 'apply_sets',
+
+            'consumer'  => 'add_consumer',
 
             'define'    => 'define_source',
             'enable'    => 'enable_source',
@@ -329,7 +332,7 @@ run
         if ! exists $self->_cmds->{$self->command};
 
     # Now initialise stuff
-    $self->preflight_check() || $self->fail( "Unable to open DB - $!" );
+    $self->preflight_check( $self->command eq 'init' ) || $self->fail( "Unable to open DB - $!" );
 
     # and preflight for everybody else
     foreach( @{$self->_handlers} )
@@ -524,6 +527,7 @@ sub
 preflight_check
 {
     my $self = shift;
+    my $init = shift;
 
     my ($dbh,$dir,$gotdir,$rawsets,$sets);
 
@@ -539,11 +543,11 @@ preflight_check
         {
             $dir = dirname($self->database);
             $gotdir = ( -d $dir );
-            if ( ! $self->init )
+            if ( ! $init )
             {
                 $self->fail( $gotdir
-                   ? "Database does not exist and --init not specified\n"
-                   : "Directory for database ($dir) does not exist and --init not specified\n"
+                   ? "Database does not exist and init command not specified\n"
+                   : "Directory for database ($dir) does not exist and init command not specified\n"
                    );
             }
             else
@@ -639,7 +643,7 @@ sub
 _new_class_object_from_row
 {
     my $self = shift;
-    my $class = shift;
+    my $cls = shift;
     my $row = shift;
 
     my ($rv,$jrow);
@@ -653,7 +657,10 @@ _new_class_object_from_row
         delete $row->{'params_j'};
     }
 
-    $rv = $class->new(
+    print "_new_class_object_from_row: $cls\n", Dumper($row);
+
+    #$rv = new $cls(
+    $rv = $cls->new(
                 'main'          => $self,
                 @_,
 
@@ -728,7 +735,7 @@ _new_set_obj_from_db_row
             'debug'     => $self->debug,
             'verbose'   => $self->verbose,
             'setname'   => $setname,
-            'database'  => $self->_dscan->build_path( $self->_setsdir, $setname. '.db' ),
+            'database'  => $self->_dscan->build_path( $self->_setsdir, 'set_'. $setname. '.db' ),
             $row,
             );
 
@@ -861,7 +868,8 @@ _known_consumer_handler
 {
     my $self = shift;
     my $nm = shift;
-    #print STDERR "_known_consumer_handler: ",Dumper( $self->_consumers );
+    $self->print( "_known_consumer_handler: ",Dumper( $self->_consumers ) )
+        if $self->debug;
     return $self->_consumers->{$nm} || undef;
 }
 
@@ -878,7 +886,7 @@ _new_consumer
     my ($class,$set,$params_j,$cleanparams,$cnt,$row);
 
     # set must exist
-    $set = ref($setname) ? $setname : $self->_require_valid_setname( $setname );
+    $set = ref($setname) ? $setname : $self->require_valid_setname( $setname );
 
     # Is consumer handler known ?
     $self->fail( "Unknown consumer handler - ". $handler )
@@ -900,7 +908,7 @@ _new_consumer
                                               { Slice => {} }, $class, $set->setname,
                                           );
         $self->db_warn;
-        $set->add_consumer( $self->_db_consumer_to_object( $row ) );
+        $set->add_consumers( $self->_db_consumer_to_object( $row ) );
     }
 
 }
@@ -913,7 +921,12 @@ _db_consumer_to_object
     my ($consumer);
 
     # Create new object based on handler as class
-    $consumer = $self->_new_class_object_from_row( $row->handler, $row, @_, );
+    $consumer = $self->_new_class_object_from_row( $row->{'handler'}, $row, @_, );
+
+    $self->fail( "Unable to create consumer from ", Dumper($row) )
+        if ! $consumer;
+    $self->print( "New consumer: ", $consumer->Dump )
+        if $self->debug;
 
     return $consumer;
 }
@@ -928,10 +941,9 @@ fetch_set_consumers
                     { Slice => {} }, $set->setname );
     $self->db_warn( "Unable to fetch consumers for ". $set->setname );
 
-    my @rv = map{ $self->_db_consumer_to_object( $_ ); } @$rows;
+    map{ $set->add_consumers( $self->_db_consumer_to_object( $_ ) ); } @$rows;
 
-    # convert
-    return \@rv;
+    return;
 }
 
 #################################################################
@@ -946,6 +958,14 @@ fetch_set_consumers
 ##
 #################################################################
 #################################################################
+
+sub
+add_consumer
+{
+    my $self = shift;
+    $self->_new_consumer( $self->handler, $self->setname, $self->params, 1, 0 );
+    return 0;
+}
 
 #################################################################
 #################################################################
@@ -1053,7 +1073,7 @@ _json_params_encode
 
     # for requirements of storage the item must be a plain hash
     $self->fail( "Params are not a hash\n" )
-        if ref($rv) ne 'HASH';
+        if ref($params) ne 'HASH';
     $self->fail( "Params are not JSON encodable\n" )
         if ! ( $rv = $json->encode( $params ) );
 
@@ -1206,6 +1226,15 @@ list_sources
         print "$_->{'name'}  $_->{'handler'}  $_->{'source'}  $_->{'comment'}  ",
             __active_string($_->{'active'}), "\n";
     } @$sources;
+}
+
+sub
+do_init
+{
+    my $self = shift;
+    # If we get this far the database has been correctly initialised.
+    # So simply exit with success
+    return 0;
 }
 
 #################################################################

@@ -26,7 +26,7 @@ use strict;
 ## and any continuation should start new files/pipes.
 ##
  
-package App::IPSetMgr::Consumer::IPSet;
+package App::IPSetMgr::Consumer::IPSets;
 
 use App::IPSetMgr::Consumer::base;
 use base qw(App::IPSetMgr::Consumer::base);
@@ -62,7 +62,7 @@ new
         }
         );
 
-    print STDERR "new IPSet ",Dumper( $self )
+    $self->print( "new Consumer::IPSets ", $self->Dump )
         if $self->debug;
     return $self;
 }
@@ -117,7 +117,8 @@ _simple_ensure_set
         'hash:net family',
         ($family eq '4') ? 'inet':'inet6',
         '-exist' );
-    print STDERR "simple_set: $cmd\n";
+    $self->print( "simple_set: $cmd\n" )
+        if $self->verbose;
     system( "ipset $cmd >/dev/null 2>/dev/null" );
 }
 
@@ -174,12 +175,13 @@ _set_create
         'create',
         $setname,
         'hash:net family',
-        ($self->family eq '4') ? 'inet':'inet6',
+        ($family eq '4') ? 'inet':'inet6',
         'maxelem',
         $maxelem,
         #'-exist -quiet' );
         '-exist' );
-    print STDERR "_set_create $cmd\n";
+    $self->print( "_set_create $cmd\n" )
+        if $self->verbose;
     $self->_out( $cmd );
 }
 
@@ -252,9 +254,10 @@ _apply_to_set
     my $self = shift;
     my $setname = shift;
 
-    foreach( @$_[0] )
+    foreach( @{$_[0]} )
     {
-        $self->_out( "add ". $setname. " $_ -exist" );
+        $self->print( "add ". $setname. " $_->{'ip_orig'} -exist" );
+        $self->_out( "add ". $setname. " $_->{'ip_orig'} -exist" );
     }
     return 1;
 }
@@ -357,6 +360,8 @@ load_entries
     my $self = shift;
     my $family = shift;
     my $rows = shift;
+
+    #print "load_entries: $family\n".Dumper($rows);
     # perform bulk load of rows.
     # family should be '4' or '6'
     $self->_apply_to_set( ($family eq '4' ) ? $self->q_4 : $self->q_6, $rows );
