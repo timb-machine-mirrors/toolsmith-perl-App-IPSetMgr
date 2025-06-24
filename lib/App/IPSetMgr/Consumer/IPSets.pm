@@ -7,7 +7,7 @@ use strict;
 #################################################################
 #################################################################
 ##
-## IPSets version of Apply
+## IPSets version of Consumer
 ##
 ##
 ## CAUTION
@@ -26,10 +26,10 @@ use strict;
 ## and any continuation should start new files/pipes.
 ##
  
-package App::IPSetMgr::Apply::IPSet;
+package App::IPSetMgr::Consumer::IPSet;
 
-use App::IPSetMgr::Apply::base;
-use base qw(App::IPSetMgr::Apply::base);
+use App::IPSetMgr::Consumer::base;
+use base qw(App::IPSetMgr::Consumer::base);
 
 use Data::Dumper;
 $Data::Dumper::Indent = 1;

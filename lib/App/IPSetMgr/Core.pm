@@ -41,9 +41,9 @@ use Module::Pluggable
     ;
 
 use Module::Pluggable
-    search_path => 'App::IPSetMgr::Input',
-    sub_name => '_inpmods',
-    except => ['App::IPSetMgr::Input::base'],
+    search_path => 'App::IPSetMgr::Provider',
+    sub_name => '_providermods',
+    except => ['App::IPSetMgr::Provider::base'],
     require => 1,
     inner => 0,
     ;
@@ -144,7 +144,8 @@ new
 
         '_sources'      => [],
 
-        '_inputs'       => {},
+        '_providers'    => {},
+        '_consumers'    => {},
 
         '_live'         => [],
 
@@ -187,7 +188,7 @@ new
     $self->_handlers( \@subs );
 
     # Fetch all input source handlers
-    $self->_inputs( __mods_to_handler_hash( $self->_inpmods ) );
+    $self->_providers( __mods_to_handler_hash( $self->_providermods ) );
     $self->_consumers( __mods_to_handler_hash( $self->_consumermods ) );
 
     #print STDERR Dumper( \%ihash );
@@ -245,12 +246,12 @@ print
 }
 
 sub
-_known_input_handler
+_known_provider_handler
 {
     my $self = shift;
     my $nm = shift;
-    #print STDERR "_known_input_handler: ",Dumper( $self->_inputs );
-    return $self->_inputs->{$nm} || undef;
+    #print STDERR "_known_provider_handler: ",Dumper( $self->_providers );
+    return $self->_providers->{$nm} || undef;
 }
 
 
@@ -621,6 +622,58 @@ preflight_check
 #################################################################
 #################################################################
 ##
+## we will adopt a generic rule for creating objects from
+## database rows.
+##
+## To allow for flexibility in parameters without adding specific
+## database columns we will designate columns with names ending
+## in _j as JSON (in a canonical form as output from encode_json)
+##
+## When creating an object we will convert any params_j column
+## into the perl form (via decode_json) and remove the params_j
+## element from the row hash. The decoded json will be presented
+## to the ->new after the row hash (which give the original
+## row members precedence.
+##
+sub
+_new_class_object_from_row
+{
+    my $self = shift;
+    my $class = shift;
+    my $row = shift;
+
+    my ($rv,$jrow);
+
+    $jrow = {};
+    if ( exists $row->{'params_j'} )
+    {
+        # decode the stored json
+        $jrow = $self->_json_params_decode( $row->{'params_j'} );
+        # and drop it out of the rows
+        delete $row->{'params_j'};
+    }
+
+    $rv = $class->new(
+                'main'          => $self,
+                @_,
+
+                # let the hash in first
+                $row,
+
+                # place jparams after (lower precedence)
+                $jrow,
+
+                # after everything else so they only provide default
+                'debug'         => $self->debug,
+                'verbose'       => $self->verbose,
+            );
+
+    return $rv;
+}
+
+#################################################################
+#################################################################
+##
 ## directly set related stuff
 ##
 
@@ -678,7 +731,7 @@ _new_set_obj_from_db_row
             'database'  => $self->_dscan->build_path( $self->_setsdir, $setname. '.db' ),
             $row,
             );
-    
+
     # since we always place these in the known sets, do it immediately
     $self->_sets->{$set->setname} = $set;
     # and run the preflight for the set
@@ -819,47 +872,36 @@ _new_consumer
     my $handler = shift;
     my $setname = shift;
     my $params = shift;
+    my $active = shift;
+    my $fatal = shift;
 
-    my ($class,$set);
+    my ($class,$set,$params_j,$cleanparams,$cnt,$row);
 
     # set must exist
     $set = ref($setname) ? $setname : $self->_require_valid_setname( $setname );
 
-    # Must not already exist
-    #
-    $handler = $self->handler;
-    $self->fail( "Consumer handler not defined\n" )
-        if ! $self->handler;
-    # Is it known ?
-    $self->fail( "Unknown consumer handler - ". $self->handler )
-        if ! ( $handler = $self->_known_consumer_handler( $self->handler ) );
-
+    # Is consumer handler known ?
+    $self->fail( "Unknown consumer handler - ". $handler )
+        if ! ( $class = $self->_known_consumer_handler( $handler ) );
 
     # params must be valid json
     # does not return if invalid
-    $self->_json_params_decode( $params );
+    # but we want the canonical encoding if it does
+    $cleanparams = $self->_json_params_decode( $params, 1 );
 
-    # Need validated params
-    $params_j = $self->params;
-    # and does it convert to perl ?
-    $params = $self->_json_params_decode( $params_j ); # fails if valid
+    $cnt = $self->dbh->do( "insert into consumers(handler,setname,params_j,active) values(?,?,?,?)",
+            { Slice => {} }, $class, $set->setname, $cleanparams, $active );
+    $self->db_warn( "Unable to insert new consumer for ". $set->setname );
 
-    # For convenience we will overlay all unset
-    $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,
-        {
-        'name'          => $name,
-        'handler'       => $handler,
-        'source'        => $self->source,
-        'comment'       => $self->comment,
-        'queue'         => $self->queue,
-        'filename'      => $self->filename,
-        } );
-
-    #print STDERR "Params is now ", Dumper( $params );
-    $params_j = $json->encode( $params );
-    #print STDERR "Params as json $params_j\n";
-
-
+    if ($cnt)
+    {
+        # Row is new, fetch and add
+        $row = $self->dbh->selectrow_hashref( "select * from consumers where handler = ? and setname = ?",
+                                              { Slice => {} }, $class, $set->setname,
+                                          );
+        $self->db_warn;
+        $set->add_consumer( $self->_db_consumer_to_object( $row ) );
+    }
 
 }
 
@@ -871,6 +913,7 @@ _db_consumer_to_object
     my ($consumer);
 
     # Create new object based on handler as class
+    $consumer = $self->_new_class_object_from_row( $row->handler, $row, @_, );
 
     return $consumer;
 }
@@ -881,15 +924,14 @@ fetch_set_consumers
     my $self = shift;
     my $set = shift;
 
-                handler text not null,
-                setname text not null,
-                params_j text,
-                active integer default 0
-
-    $rows = $self->dbh->selectall_arrayref( "SELECT * from consumers where setname = ?", { Slice => {} }, $set->setname );
+    my $rows = $self->dbh->selectall_arrayref( "SELECT * from consumers where setname = ?",
+                    { Slice => {} }, $set->setname );
     $self->db_warn( "Unable to fetch consumers for ". $set->setname );
 
+    my @rv = map{ $self->_db_consumer_to_object( $_ ); } @$rows;
+
     # convert
+    return \@rv;
 }
 
 #################################################################
@@ -947,7 +989,7 @@ addset
     if ( $rv && $self->consumer )
     {
         # They have also nominated a consumer
-        $self->_new_consumer( $self->consumer, $self->setname, $self->params );
+        $self->_new_consumer( $self->consumer, $self->setname, $self->params, 1, 0 );
     }
 
     print STDERR $rv->Dump
@@ -1094,10 +1136,7 @@ define_source
     my $self = shift;
 
     #
-    my ($src,$name,$queue,$handler,$params,$params_j,$json);
-
-    $json = JSON->new;
-    $json->relaxed(1);
+    my ($src,$name,$queue,$handler,$params,$params_j);
 
     # name must not already exist
     $name = $self->name;
@@ -1109,31 +1148,15 @@ define_source
         if $self->setname;
 
     $handler = $self->handler;
-    $self->fail( "Input handler not defined\n" )
+    $self->fail( "Provider handler not defined\n" )
         if ! $self->handler;
     # Is it known ?
-    $self->fail( "Unknown input handler - ". $self->handler )
-        if ! ( $handler = $self->_known_input_handler( $self->handler ) );
+    $self->fail( "Unknown provider handler - ". $self->handler )
+        if ! ( $handler = $self->_known_provider_handler( $self->handler ) );
 
     # Need validated params
-    $params_j = $self->params;
-    # and does it convert to perl ?
-    $params = $self->_json_params_decode( $params_j ); # fails if valid
-
-    # For convenience we will overlay all unset
-    $params = Class::Accessorize::Common::merge_stacked_options( undef, $params,
-        {
-        'name'          => $name,
-        'handler'       => $handler,
-        'source'        => $self->source,
-        'comment'       => $self->comment,
-        'queue'         => $self->queue,
-        'filename'      => $self->filename,
-        } );
-
-    #print STDERR "Params is now ", Dumper( $params );
-    $params_j = $json->encode( $params );
-    #print STDERR "Params as json $params_j\n";
+    # and does it convert to perl ? (and back for storage)
+    $params_j = $self->_json_params_decode( $self->params, 1 ); # fails if invalid
 
     $self->dbh->do( "insert into sources(name,handler,source,comment,queue,params_j,active) values(?,?,?,?,?,?,false)", {},
                         $name, $handler, $self->source,

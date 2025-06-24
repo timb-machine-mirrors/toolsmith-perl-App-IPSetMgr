@@ -7,14 +7,14 @@ use strict;
 #################################################################
 #################################################################
 ##
-## Base class for Input Handler.
+## Base class for Provider Handler.
 ##
 #################################################################
 #################################################################
 
-package App::IPSetMgr::Input::base;
+package App::IPSetMgr::Provider::base;
 
-$App::IPSetMgr::Input::base::VERSION = '1.0';
+$App::IPSetMgr::Provider::base::VERSION = '1.0';
 
 use App::IPSetMgr::base;
 use base qw(App::IPSetMgr::base);
@@ -140,7 +140,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Input::base> - base class for input modules
+B<App::IPSetMgr::Provider::base> - base class for Provider modules
 
 =head1 SYNOPSIS
 

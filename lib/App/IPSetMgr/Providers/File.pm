@@ -7,19 +7,19 @@ use strict;
 #################################################################
 #################################################################
 ##
-## File-type Input Handler
+## File-type Provider Handler
 ##
 ## This 
 ##
 #################################################################
 #################################################################
 
-package App::IPSetMgr::Input::File;
+package App::IPSetMgr::Provider::File;
 
-$App::IPSetMgr::Input::File::VERSION = '1.0';
+$App::IPSetMgr::Provider::File::VERSION = '1.0';
 
-use App::IPSetMgr::Input::base;
-use base qw(App::IPSetMgr::Input::base);
+use App::IPSetMgr::Provider::base;
+use base qw(App::IPSetMgr::Provider::base);
 
 use File::Watch;
 
@@ -50,8 +50,8 @@ preflight_check
     # check we have minimum number of parameters for this
     $self->fail( 1, "Input file not defined" )
         if ! $self->filename;
-    $self->fail( 1, "Output queue not defined" )
-        if ! $self->queue;
+    $self->fail( 1, "Setname not defined" )
+        if ! $self->setname;
 
     # Open files and prepare for action
     $self->_fh( File::Watch->new( 'filename' => $self->filename, 'filter' => $self->filter ) );
@@ -73,7 +73,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Input::File> - tail of file
+B<App::IPSetMgr::Provider::File> - tail of file
 
 =head1 SYNOPSIS
 

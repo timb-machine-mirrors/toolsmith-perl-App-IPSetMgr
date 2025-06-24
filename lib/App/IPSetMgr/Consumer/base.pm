@@ -9,7 +9,7 @@ use strict;
 ##
 ## base class for Consumer types
 
-package App::IPSetMgr::Apply::base;
+package App::IPSetMgr::Consumer::base;
 
 use App::IPSetMgr::base;
 use base qw(App::IPSetMgr::base);

@@ -60,6 +60,8 @@ new
             '_count_v4' => undef,
             '_count_v6' => undef,
 
+            'consumers' => undef,
+
             }
             );
 
@@ -414,10 +416,19 @@ _apply_queue_family
 }
 
 sub
+add_consumer
+{
+    my $self = shift;
+    $self->consumers([])
+        if ! $self->consumers;
+    push @{$self->consumers}, @_;
+}
+
+sub
 fetch_set_consumers
 {
     my $self = shift;
-    $self->consumers( $self->main->fetch_set_consumers( $self ) );
+    $self->add_consumers( $self->main->fetch_set_consumers( $self ) );
 }
 
 sub
