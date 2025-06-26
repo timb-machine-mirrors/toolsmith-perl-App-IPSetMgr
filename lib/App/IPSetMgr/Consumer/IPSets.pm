@@ -78,12 +78,20 @@ _out
 }
 
 sub
+_exists_q
+{
+    my $self = shift;
+    return $self->debug ? ' -exist' : ' -exist -quiet';
+}
+
+sub
 _set_flush
 {
     my $self = shift;
     foreach(@_)
     {
-        $self->_out( "flush $_ -exist -quiet" );
+        #$self->_out( "flush $_ -exist -quiet" );
+        $self->_simple_set_cmd( "flush $_". $self->_exists_q() );
     }
 }
 
@@ -93,7 +101,25 @@ _set_destroy
     my $self = shift;
     foreach(@_)
     {
-        $self->_out( "destroy $_ -exist -quiet" );
+        #$self->_simple_set_cmd( "destroy $_ -exist -quiet" );
+        $self->_simple_set_cmd( "destroy $_". $self->_exists_q() );
+    }
+}
+
+sub
+_simple_set_cmd
+{
+    my $self = shift;
+    my $cmd = shift;
+    $self->print( "_simple_set_cmd: $cmd\n" )
+        if $self->verbose;
+    if ($self->debug)
+    {
+        system( "ipset $cmd");
+    }
+    else
+    {
+        system( "ipset $cmd >/dev/null 2>/dev/null" );
     }
 }
 
@@ -117,9 +143,7 @@ _simple_ensure_set
         'hash:net family',
         ($family eq '4') ? 'inet':'inet6',
         '-exist' );
-    $self->print( "simple_set: $cmd\n" )
-        if $self->verbose;
-    system( "ipset $cmd >/dev/null 2>/dev/null" );
+    $self->_simple_set_cmd( $cmd );
 }
 
 sub
@@ -254,9 +278,12 @@ _apply_to_set
     my $self = shift;
     my $setname = shift;
 
+    my $v = $self->verbose;
+
     foreach( @{$_[0]} )
     {
-        $self->print( "add ". $setname. " $_->{'ip_orig'} -exist" );
+        $self->print( "add ". $setname. " $_->{'ip_orig'} -exist" )
+            if $v;
         $self->_out( "add ". $setname. " $_->{'ip_orig'} -exist" );
     }
     return 1;
