@@ -26,9 +26,19 @@ new
             'type'      => undef,
             '_bulk'      => undef,
 
+            # These are the counts of the ip_entries
+            # we set these on bulkload
+            # and increment in live mode
             '_count'    => undef,
             '_count_4'  => undef,
             '_count_6'  => undef,
+
+            # these are records of the in-core limits of the set
+            # allowing tracking of increase and recreating larger
+            # if they grow excessively
+            '_size'     => undef,
+            '_size_4'   => undef,
+            '_size_6'   => undef,
 
             }
             );
@@ -69,6 +79,16 @@ current_sizes
     $self->_count_4( $counts->{'4'} );
     $self->_count_6( $counts->{'6'} );
     $self->_count( $counts->{'4'} + $counts->{'6'} );
+}
+
+sub
+maximum_sizes
+{
+    my $self = shift;
+    my $sizes = shift;
+    $self->_size_4( $sizes->{'4'} );
+    $self->_size_6( $sizes->{'6'} );
+    $self->_size( $sizes->{'4'} + $sizes->{'6'} );
 }
 
 sub

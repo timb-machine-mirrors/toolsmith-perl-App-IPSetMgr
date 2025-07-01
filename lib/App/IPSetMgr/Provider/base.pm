@@ -53,19 +53,17 @@ new
 }
 
 sub
-print
+open
 {
     my $self = shift;
-    $self->main->print( @_ );
+    $self->_fh( undef );
 }
 
 sub
-fail
+close
 {
     my $self = shift;
-    my $fail = shift;
-    $self->print( @_ );
-    exit $fail;
+    $self->_fh( undef );
 }
 
 sub
@@ -120,7 +118,7 @@ preflight_check
 {
     my $self = shift;
 
-    $self->_fh(undef);
+    $self->close;
     # return fail
     return 0;
 }

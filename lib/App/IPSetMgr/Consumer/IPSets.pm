@@ -57,13 +57,15 @@ new
 
         'outq'          => undef,
         '_fh'           => undef,
-        '_finish'       => undef,
 
         # ipset names
         'q_4'           => undef,
         'q_6'           => undef,
         }
         );
+
+    # initialise to non-temp q names
+    $self->_prepare_set_names(0);
 
     $self->print( "new Consumer::IPSets ", $self->Dump )
         if $self->debug;
@@ -225,6 +227,8 @@ _start
     return $self->_fh
         if $self->_fh;
 
+    my ($bulk,$cmd);
+
     # We make the distinction between a bulk operation and
     # a single (or limited set) op because the restore option
     # commits when the queue context changes so large operations
@@ -234,10 +238,9 @@ _start
     # which is preferred when streaming entries and allows the handle
     # to be kept open, rather than forcing context changes on the stream
     # or running a sub-command for every entry.
-    my $bulk = shift;
-    #my $cmd = $bulk ? '|ipset restore >/dev/null' : '|ipset - >/dev/null';
-    my $cmd = $bulk ? '|ipset restore' : '|ipset - >/dev/null';
-    #my $cmd = $bulk ? '>/var/cache/ipsetmgr/'. $self->name : '|ipset - >/dev/null';
+    $bulk = shift || 0;
+
+    $cmd = $bulk ? '|ipset restore' : '|ipset - >/dev/null';
 
     $self->_fh( new IO::File( $cmd ) ) || $self->fail( "Failed to open $cmd - $!" );
 
@@ -305,6 +308,8 @@ prepare_load
     my $self = shift;
     my $counts = shift;
 
+    my ($m4,$m6);
+
     $self->current_sizes( $counts )
         if $counts;
     $self->_prepare_set_names(1);
@@ -314,9 +319,10 @@ prepare_load
     $self->_start( 1 );
 
     # create sets
-    $self->_set_create( $self->q_4, '4', $self->_calculate_set_size( $self->_count_4 ) );
-    $self->_set_create( $self->q_6, '6', $self->_calculate_set_size( $self->_count_6 ) );
+    $self->_set_create( $self->q_4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
+    $self->_set_create( $self->q_6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
 
+    $self->maximum_sizes( { '4' => $m4, '6' => $m6 } );
 }
 
 sub
@@ -361,6 +367,35 @@ complete_load
     # and close the stream handle.
     $self->_finish_core;
 
+}
+
+sub
+reload
+{
+    my $self = shift;
+
+    my $post = shift || 0;
+
+    # close any open fh in %pre
+    $self->_finish_core
+        if ! $post && $self->_fh;
+
+    return;
+}
+
+sub
+live_entry
+{
+    my $self = shift;
+
+    # Create a live control handle
+    $self->_start( 0 )
+        if ! $self->_fh;
+
+    $self->apply_to_set( @_ );
+
+    ## TODO: need to either count how many, return how many
+    ## and/or run a min-left variable to know when to reload
 }
 
 

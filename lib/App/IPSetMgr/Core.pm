@@ -447,8 +447,22 @@ sub
 do_reload
 {
     my $self = shift;
-    # Apply reload on handlers
+    # Apply reload on everything
     $App::IPSetMgr::reload=0;
+
+    foreach( values %{$self->_cmds} )
+    {
+        $_->handler->reload;
+    }
+    foreach( @{$self->_sources} )
+    {
+        $_->reload;
+    }
+    foreach( values %{$self->_sets} )
+    {
+        $_->reload;
+    }
+    return;
 }
 
 

@@ -43,6 +43,14 @@ new
 }
 
 sub
+open
+{
+    my $self = shift;
+    # Open files and prepare for action
+    $self->_fh( File::Watch->new( 'filename' => $self->filename, 'filter' => $self->filter ) );
+}
+
+sub
 preflight_check
 {
     my $self = shift;
@@ -53,14 +61,27 @@ preflight_check
     $self->fail( 1, "Setname not defined" )
         if ! $self->setname;
 
-    # Open files and prepare for action
-    $self->_fh( File::Watch->new( 'filename' => $self->filename, 'filter' => $self->filter ) );
+    $self->open;
 
-    print STDERR $self->Dump;
+    $self->print( $self->Dump )
+        if $self->debug;
 
     return 1;
 }
- 
+
+sub
+reload
+{
+    my $self = shift;
+
+    # we close and re-open
+    if ( $self->_fh )
+    {
+        $self->close;
+        $self->open;
+    }
+}
+
 #################################################################
 #################################################################
 

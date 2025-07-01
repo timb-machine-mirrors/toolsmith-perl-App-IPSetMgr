@@ -460,6 +460,43 @@ apply_set
 
 }
 
+sub
+reload
+{
+    my $self = shift;
+
+    # For a Set reload we call each consumer->reload(0)
+    # and then we run an apply
+    # and then we call each consumer->reload(1)
+
+    my ($consumers,$consumer,$t0);
+
+    $t0 = $self->newtimer( "Reload set: ". $self->setname );
+
+    # Who wants to know ?
+    $consumers = $self->consumers || $self->fetch_set_consumers;
+
+    # first let the consumers know they should cleanup internally
+    # prior to our unexpected but inevitable betrayal
+    # and also re-applying
+    foreach $consumer( @$consumers )
+    {
+        $consumer->reload( 0 );
+    }
+
+    # Now reapply all data to all consumers
+    $self->apply_set;
+
+    # And let consumers know we've re-applied the set and they
+    # can go back to whatever they were doing
+    foreach $consumer( @$consumers )
+    {
+        $consumer->reload( 1 );
+    }
+
+    $self->endtimer( $t0 );
+
+}
 
 #################################################################
 #################################################################
