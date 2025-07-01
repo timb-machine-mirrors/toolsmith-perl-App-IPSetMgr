@@ -141,8 +141,7 @@ new
         # a hash of commands and linking info to the above command objects
         '_cmds'         => {},
 
-        '_sources'      => [],
-
+        # Known modules that provide instance functionality
         '_providers'    => {},
         '_consumers'    => {},
 
@@ -283,15 +282,6 @@ add_handler
     my $srcs = $self->_handlers;
     push @$srcs, @_;
     $self->_handlers( $srcs );
-}
-
-sub
-add_source_handler
-{
-    my $self = shift;
-    my $srcs = $self->_sources;
-    push @$srcs, @_;
-    $self->sources( $srcs );
 }
 
 sub
@@ -454,7 +444,7 @@ do_reload
     {
         $_->handler->reload;
     }
-    foreach( @{$self->_sources} )
+    foreach( @{$self->_live} )
     {
         $_->reload;
     }
@@ -478,6 +468,7 @@ live_loop
     foreach my $handler( @{$self->_live} )
     {
         $handler->poll;
+        last if $App::IPSetMgr::interrupt;
         $self->do_reload
             if $App::IPSetMgr::reload;
         last if $App::IPSetMgr::interrupt;
