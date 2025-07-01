@@ -421,6 +421,8 @@ live_mode
     $App::IPSetMgr::interrupt = 0;
     $SIG{TERM} = \&_catch_sig;
     $SIG{INT} = \&_catch_sig;
+    $App::IPSetMgr::reload = 0;
+    $SIG{HUP} = \&_catch_hup;
 
     $self->loop->run( \&live_loop, $self );
 
@@ -435,6 +437,20 @@ _catch_sig
     $App::IPSetMgr::interrupt++;
 }
 
+sub
+_catch_hup
+{
+    $App::IPSetMgr::reload++;
+}
+
+sub
+do_reload
+{
+    my $self = shift;
+    # Apply reload on handlers
+    $App::IPSetMgr::reload=0;
+}
+
 
 sub
 live_loop
@@ -442,10 +458,14 @@ live_loop
     my $self = shift;
     $self->loop->stop()
         if $App::IPSetMgr::interrupt;
+    $self->do_reload
+        if $App::IPSetMgr::reload;
 
     foreach my $handler( @{$self->_live} )
     {
         $handler->poll;
+        $self->do_reload
+            if $App::IPSetMgr::reload;
         last if $App::IPSetMgr::interrupt;
     }
     $self->loop->stop()

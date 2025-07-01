@@ -35,6 +35,9 @@ use Data::Dumper;
 $Data::Dumper::Indent = 1;
 $Data::Dumper::Sortkeys = 1;
 
+#################################################################
+#################################################################
+
 sub
 new
 {
@@ -90,7 +93,6 @@ _set_flush
     my $self = shift;
     foreach(@_)
     {
-        #$self->_out( "flush $_ -exist -quiet" );
         $self->_simple_set_cmd( "flush $_". $self->_exists_q() );
     }
 }
@@ -101,7 +103,6 @@ _set_destroy
     my $self = shift;
     foreach(@_)
     {
-        #$self->_simple_set_cmd( "destroy $_ -exist -quiet" );
         $self->_simple_set_cmd( "destroy $_". $self->_exists_q() );
     }
 }
@@ -204,9 +205,7 @@ _set_create
         $maxelem,
         #'-exist -quiet' );
         '-exist' );
-    $self->print( "_set_create $cmd\n" )
-        if $self->verbose;
-    $self->_out( $cmd );
+    $self->_simple_set_cmd( $cmd );
 }
 
 sub
@@ -246,33 +245,6 @@ _start
 }
 
 sub
-start_new_set
-{
-    my $self = shift;
-
-    # start the file handle
-    $self->start( 1 );
-
-    # Arrange for pre-finish callback
-    $self->_finish( \&finish_new_set );
-
-    # Time to start the queue.
-    $self->outq( $self->name. '_new_'. $$ );
-
-    # Ensure the eventual target exists ready for the swap
-    $self->_simple_ensure_set( $self->name );
-    #$self->_set_create( $self->name );
-
-    # and create the work Q with required params
-    $self->_set_create( $self->outq );
-
-    # in case it already existed, flush it.
-    $self->_set_flush( $self->outq );
-
-    return $self->_fh;
-}
-
-sub
 _apply_to_set
 {
     my $self = shift;
@@ -302,46 +274,21 @@ _finish_core
 }
 
 sub
-finish_new_set
+_prepare_set_names
 {
     my $self = shift;
-
-    if ($self->_fh)
-    {
-        # and make it live
-        $self->_set_swap( $self->outq, $self->name );
-
-        # and now we kill the non-live one.
-        $self->_set_destroy( $self->outq );
-
-        # and the file handle
-        $self->_finish_core;
-    }
-    return;
+    my $temp = shift ? '_new_'. $$ : '';
+    $self->q_4( $self->setname. '_4'. $temp );
+    $self->q_6( $self->setname. '_6'. $temp );
 }
 
-sub
-finish
-{
-    my $self = shift;
 
-    # In case there were no db entries
-    $self->start
-        if ! $self->_fh;
 
-    my $finish = $self->_finish;
+#################################################################
+#################################################################
+##
+## override base class to provide required functionality
 
-    # Call any defined pre-finish
-    $finish->( $self )
-        if $finish;
-
-    # and in case it didn't do the final bit
-    $self->_finish_core;
-
-    return;
-}
-
-## override parent
 sub
 current_sizes
 {
@@ -350,15 +297,6 @@ current_sizes
     $self->_count_4( $counts->{'4'} );
     $self->_count_6( $counts->{'6'} );
     $self->_count( $counts->{'4'} + $counts->{'6'} );
-}
-
-sub
-_prepare_set_names
-{
-    my $self = shift;
-    my $temp = shift ? '_new_'. $$ : '';
-    $self->q_4( $self->setname. '_4'. $temp );
-    $self->q_6( $self->setname. '_6'. $temp );
 }
 
 sub
@@ -419,6 +357,9 @@ complete_load
     # and now we kill the non-live ones.
     $self->_set_destroy( $oq4 );
     $self->_set_destroy( $oq6 );
+
+    # and close the stream handle.
+    $self->_finish_core;
 
 }
 

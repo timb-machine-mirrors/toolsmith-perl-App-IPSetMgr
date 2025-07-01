@@ -139,6 +139,14 @@ preflight_check
     return 1;
 }
 
+sub
+reload
+{
+    my $self = shift;
+    # all commands, sets, providers and consumers
+    # are expected to handle a reload op.
+}
+
 
 #################################################################
 #################################################################
