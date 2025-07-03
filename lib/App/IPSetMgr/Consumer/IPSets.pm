@@ -73,16 +73,6 @@ new
 }
 
 sub
-_out
-{
-    my $self = shift;
-    my $line = shift;
-    #    print STDERR "$line\n"
-    #    if $self->debug;
-    $self->_fh->print( $line. "\n" ) || $self->fail( "Failed to output $line - $!" );
-}
-
-sub
 _exists_q
 {
     my $self = shift;
@@ -216,7 +206,7 @@ _set_swap
     my $self = shift;
     my $q1 = shift;
     my $q2 = shift;
-    $self->_out( join( ' ', 'swap', $q1, $q2 ) );
+    $self->_simple_set_cmd( join( ' ', 'swap', $q1, $q2 ) );
 }
 
 sub
@@ -253,13 +243,17 @@ _apply_to_set
     my $self = shift;
     my $setname = shift;
 
-    my $v = $self->verbose;
+    my ($v,$l);
+
+    $v = $self->verbose;
 
     foreach( @{$_[0]} )
     {
-        $self->print( "add ". $setname. " $_->{'ip_orig'} -exist" )
+        $l = "add $setname $_->{'ip_orig'} -exist";
+        $self->print( $l )
             if $v;
-        $self->_out( "add ". $setname. " $_->{'ip_orig'} -exist" );
+        $self->_fh->print( $l. "\n" )
+            || $self->fail( "Failed to output $l - $!" );
     }
     return 1;
 }
@@ -346,8 +340,13 @@ complete_load
     #
     my ($oq4,$oq6);
 
+    # Remember temp q names for rename
     $oq4 = $self->q_4;
     $oq6 = $self->q_6;
+
+    # and close the stream handle.
+    $self->_finish_core;
+    # All subsequent action is perform on individual handles
 
     # Reset to non-temp names
     $self->_prepare_set_names(0);
@@ -364,8 +363,6 @@ complete_load
     $self->_set_destroy( $oq4 );
     $self->_set_destroy( $oq6 );
 
-    # and close the stream handle.
-    $self->_finish_core;
 
 }
 
