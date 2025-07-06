@@ -28,7 +28,6 @@ use App::IPSetMgr::Util::Timer;
 use App::IPSetMgr::Util::IP;
 
 use App::IPSetMgr::Set;
-use App::IPSetMgr::Source;
 
 use Module::Pluggable
     search_path => 'App::IPSetMgr::Commands',
@@ -1044,16 +1043,7 @@ _source_as_object
     my $self = shift;
     my $row = shift;
     $self->print( "_source_as_object: ", Dumper($row) );
-
     return $self->_new_class_object_from_row( $row->{'handler'}, $row, @_ );
-
-    #    return App::IPSetMgr::Source->new( 'main', $self,
-    #            'params'        => $self->_json_params_decode( $row->{'params_j'} ),
-    #            $row,
-    #            # defaults if not set in params
-    #            'debug'         => $self->debug,
-    #            'verbose'       => $self->verbose,
-    #        );
 }
 
 sub
