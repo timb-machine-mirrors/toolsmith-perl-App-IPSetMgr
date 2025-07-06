@@ -21,9 +21,9 @@ use strict;
 #################################################################
 #################################################################
 
-package App::IPSetMgr::core;
+package App::IPSetMgr::Common::core;
 
-$App::IPSetMgr::core::VERSION = '1.0';
+$App::IPSetMgr::Common::core::VERSION = '1.0';
 
 use Class::Accessorize::All;
 use base qw(Class::Accessorize::All);

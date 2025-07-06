@@ -18,16 +18,12 @@ use strict;
 #################################################################
 #################################################################
 
-package App::IPSetMgr::base;
+package App::IPSetMgr::Common::base;
 
-$App::IPSetMgr::base::VERSION = '1.0';
+$App::IPSetMgr::Common::base::VERSION = '1.0';
 
-use App::IPSetMgr::core;
-use base qw(App::IPSetMgr::core);
-
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
+use App::IPSetMgr::Common::core;
+use base qw(App::IPSetMgr::Common::core);
 
 #################################################################
 #################################################################

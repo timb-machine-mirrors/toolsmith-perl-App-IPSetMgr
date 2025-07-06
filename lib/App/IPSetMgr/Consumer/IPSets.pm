@@ -248,11 +248,8 @@ _apply_to_set
 
     $v = $self->verbose;
 
-    $self->print( Dumper( \@_ ) );
-
     foreach $ip( @{$_[0]} )
     {
-
         $ip = $ip->{'ip_orig'}
             if ref($ip);
         $l = "add $setname $ip -exist";
@@ -313,7 +310,6 @@ prepare_load
     $self->current_sizes( $counts )
         if $counts;
     $self->_prepare_set_names(1);
-
 
     # Create a control handle
     $self->_start( 1 );

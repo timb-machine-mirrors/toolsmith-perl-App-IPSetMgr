@@ -11,8 +11,8 @@ use strict;
 
 package App::IPSetMgr::Consumer::base;
 
-use App::IPSetMgr::core;
-use base qw(App::IPSetMgr::core);
+use App::IPSetMgr::Common::core;
+use base qw(App::IPSetMgr::Common::core);
 
 sub
 new

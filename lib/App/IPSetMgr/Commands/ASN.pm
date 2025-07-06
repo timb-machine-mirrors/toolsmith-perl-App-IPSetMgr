@@ -859,7 +859,7 @@ _remove_asn
     foreach my $set_entry( @$set_entries )
     {
         # removes ip_entries and asn_set_entry entry
-        $self->_unblockasnset( $asn, $set_entry 1, $ranges );
+        $self->_unblockasnset( $asn, $set_entry, 1, $ranges );
     }
 
     # and finally remove the asn_info

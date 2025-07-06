@@ -16,13 +16,8 @@ package App::IPSetMgr::Provider::base;
 
 $App::IPSetMgr::Provider::base::VERSION = '1.0';
 
-use App::IPSetMgr::core;
-use base qw(App::IPSetMgr::core);
-
-#use File::Basename;
-#use File::Watch;
-#
-#use Time::HiRes qw( gettimeofday tv_interval );
+use App::IPSetMgr::Common::core;
+use base qw(App::IPSetMgr::Common::core);
 
 #################################################################
 #################################################################

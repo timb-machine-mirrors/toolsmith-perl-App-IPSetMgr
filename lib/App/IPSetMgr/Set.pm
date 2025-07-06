@@ -30,8 +30,8 @@ package App::IPSetMgr::Set;
 
 $App::IPSetMgr::Set::VERSION = '1.0';
 
-use App::IPSetMgr::base;
-use base qw(App::IPSetMgr::base);
+use App::IPSetMgr::Common::base;
+use base qw(App::IPSetMgr::Common::base);
 
 use DBI;
 
@@ -233,8 +233,8 @@ __pure_ip_family
 
     my $l = ref($ip) ? $ip : App::IPSetMgr::Util::IP->new( $ip );
 
-    print STDERR "IP: $ip - $l\n"
-        if ! $l;
+    #    print STDERR "IP: $ip - $l\n"
+    #    if ! $l;
 
     return ( $l->ip, $l->broadcast, $l->family );
 }
@@ -488,7 +488,6 @@ apply_set
 
     if ( $self->debug )
     {
-        use Data::Dumper;
         foreach(@$consumers)
         {
             $self->print( $_->Dump );

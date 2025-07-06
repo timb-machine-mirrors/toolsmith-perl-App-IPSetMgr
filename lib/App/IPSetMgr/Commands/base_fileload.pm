@@ -18,8 +18,8 @@ package App::IPSetMgr::Commands::base_fileload;
 
 $App::IPSetMgr::Commands::base_fileload::VERSION = '1.0';
 
-use App::IPSetMgr::base;
-use base qw(App::IPSetMgr::base);
+use App::IPSetMgr::Common::base;
+use base qw(App::IPSetMgr::Common::base);
 
 use App::IPSetMgr::Util::IP;
 use App::IPSetMgr::Util::Progress;
