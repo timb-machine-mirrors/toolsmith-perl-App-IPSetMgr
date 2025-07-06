@@ -333,7 +333,7 @@ _add_to_applies
     my $rv = shift;
     my $ip = shift;
     my $family = shift;
-    push @{$rv->{$family}}, \{ 'ip_orig', $ip };
+    push @{$rv->{$family}}, { 'ip_orig', $ip };
 }
 
 sub

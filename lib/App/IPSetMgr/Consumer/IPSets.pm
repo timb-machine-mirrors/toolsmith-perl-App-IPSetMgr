@@ -244,13 +244,18 @@ _apply_to_set
     my $self = shift;
     my $setname = shift;
 
-    my ($v,$l);
+    my ($v,$l,$ip);
 
     $v = $self->verbose;
 
-    foreach( @{$_[0]} )
+    $self->print( Dumper( \@_ ) );
+
+    foreach $ip( @{$_[0]} )
     {
-        $l = "add $setname $_->{'ip_orig'} -exist";
+
+        $ip = $ip->{'ip_orig'}
+            if ref($ip);
+        $l = "add $setname $ip -exist";
         $self->print( $l )
             if $v;
         $self->_fh->print( $l. "\n" )
