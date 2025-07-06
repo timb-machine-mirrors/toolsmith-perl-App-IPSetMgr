@@ -299,7 +299,7 @@ delete_entry_by_orig_ip
 }
 
 sub
-DeleteIPEntries
+delete_ip_entries
 {
     my $self = shift;
 

@@ -575,7 +575,7 @@ _generate_all_asn_entry_queue
             # add all the queue entries for these ranges
             foreach my $range( @$ranges )
             {
-                $set->AddIPEntries( '', $source,
+                $set->add_ip_entries( '', $source,
                          Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
             }
         }
@@ -624,7 +624,7 @@ _add_asn_set_entry_ip_entries
     # add all the queue entries for these ranges
     foreach my $range( @$ranges )
     {
-	$set->AddIPEntries( '', $source,
+	$set->add_ip_entries( '', $source,
 		 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     return;
@@ -859,7 +859,7 @@ _remove_asn
     foreach my $set_entry( @$set_entries )
     {
         # removes ip_entries and asn_set_entry entry
-        $self->_unblockasnqueue( $asn, $set_entry->{'setname'}, 1, $ranges );
+        $self->_unblockasnset( $asn, $set_entry 1, $ranges );
     }
 
     # and finally remove the asn_info
@@ -870,11 +870,11 @@ _remove_asn
 }
 
 sub
-_unblockasnqueue
+_unblockasnset
 {
     my $self   = shift;
     my $asn    = shift;
-    my $queue  = shift;
+    my $set  = shift;
     my $delete = shift;
     my $ranges = shift || $self->_ranges_for_asn( $asn );
 
@@ -882,11 +882,11 @@ _unblockasnqueue
     foreach my $range( @$ranges )
     {
         # Now get cidr set
-        $self->main->DeleteIPEntriesForQueue( $queue,
+        $set->delete_ip_entries(
                  Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     # and remove the block
-    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and queue = ?', undef, $asn, $queue )
+    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and queue = ?', undef, $asn, $set->{'setname'} )
         if $delete;
     $self->db_warn;
 
