@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-#################################################################
+##################################################################
 #################################################################
 
 use strict;
@@ -358,7 +358,7 @@ command_list
     my $self = shift;
     foreach my $cmd( sort keys %{$self->_cmds} )
     {
-        print "Command $cmd\n";
+        $self->print( "Command $cmd\n" );
     }
 }
 
@@ -374,8 +374,6 @@ live_mode
     my $self = shift;
 
     my ($sources, @handlers, $input, $class, $source);
-
-    # fetch queue drivers for all queues
 
     ## Read all active sources as objects
     $sources = $self->_fetch_all_sources( 1, 1 );
@@ -515,8 +513,8 @@ __pure_ip_family
     my $l = ref($ip) ? $ip : App::IPSetMgr::Util::IP->new( $ip );
 
     #print Dumper($l);
-    print STDERR "IP: $ip - $l\n"
-    if ! $l;
+    #print STDERR "IP: $ip - $l\n"
+    #    if ! $l;
 
     return ( $l->ip, $l->broadcast, $l->family );
 }
@@ -527,7 +525,7 @@ db_warn
     my $self = shift;
     if ( $self->dbh->errstr )
     {
-        print STDERR "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n";
+        $self->print( "DB: ", ($_[0] || ''), $self->dbh->errstr, "\n" );
         $self->fail if $_[1];
     }
 }
@@ -691,7 +689,7 @@ _new_class_object_from_row
         delete $row->{'params_j'};
     }
 
-    print "_new_class_object_from_row: $cls\n", Dumper($row);
+    #print "_new_class_object_from_row: $cls\n", Dumper($row);
 
     #$rv = new $cls(
     $rv = $cls->new(
@@ -738,7 +736,7 @@ _create_set_record
     # cannot use returning clause as primary system only has v3.34 (needs to be v.3.35.0)
     #my $rv = $self->dbh->selectrow_hashref( "insert into sets(setname, comment ) values(?,?)
     #                on conflict (setname) do nothing returning *", undef,
-    #            $queue, $comment );
+    #            $setname, $comment );
 
     $self->dbh->do( "insert into sets(setname, comment ) values(?,?)
                     on conflict (setname) do nothing", undef,
@@ -778,102 +776,6 @@ _new_set_obj_from_db_row
     # and run the preflight for the set
     $set->preflight_check;
     return $set;
-}
-
-sub
-_fetch_all_queues
-{
-    my $self = shift;
-    my $rv = $self->dbh->selectall_arrayref( "SELECT * from sets order by setname", { Slice => {} } );
-    $self->db_warn;
-    return $rv;
-}
-
-
-sub
-_fetch_pure_ip_queue
-{
-    my $self = shift;
-    my $pure_ip = shift;
-    my $queue = shift;
-
-    my $rv = $self->dbh->selectrow_hashref( "select * from ip_entries where queue = ? and ip_addr = ?",
-                    undef, $queue, $pure_ip );
-
-    return $rv;
-}
-
-sub
-_fetch_ip_queue
-{
-    my $self = shift;
-    my $ip = shift;
-    my $queue = shift;
-
-    my ($pure, $family);
-
-    ($ip, $pure, $family) = __pure_ip_family( $ip );
-
-    return $self->_fetch_pure_ip_queue( $pure, $queue );
-}
-
-sub
-_fetch_queue_ip_entries
-{
-    my $self = shift;
-    my $queue = shift;
-    my $family = shift;
-    my $offset = shift;
-
-    my ($t0,$rows,$elapsed);
-
-    $t0 = [gettimeofday];
-
-    if ($offset)
-    {
-        return undef;
-    }
-
-    $rows = $self->dbh->selectall_arrayref(
-                "SELECT ip_orig from ip_entries where queue = ? and ip_family = ?",
-                { Slice => {} }, $queue, $family );
-    $elapsed = tv_interval ( $t0, [gettimeofday]);
-    print STDERR "_fetch_queue_ip_entries: offset: $offset  rows: ", scalar(@$rows), " in $elapsed\n";
-    $self->db_warn;
-    return scalar(@$rows) ? $rows : undef;
-}
-
-sub
-_apply_queue_family
-{
-    my $self = shift;
-    my $queue = shift;
-    my $family = shift;
-    my $applyto = shift;
-
-    my ( $sth, $rv, $cnt, $offset, $row, $rows );
-
-    # not got an efficient cursor-like limit/offset
-    # syntax worked out yet.
-    # will keep this code in preparation, but for
-    # now we let the fetch routine grab everything
-    # at once, and then nothing.
-    $offset = 0;
-
-    while( ( $rows = $self->_fetch_queue_ip_entries( $queue->{'queue'}, $family, $offset ) ) )
-    {
-        $offset += scalar( @$rows );
-        my $t0 = [gettimeofday];
-        while( ( $row = shift(@$rows) ) )
-        {
-            $applyto->apply( $row->{'ip_orig'} );
-        };
-        my $elapsed = tv_interval ( $t0, [gettimeofday]);
-        print STDERR "Applied in $elapsed\n";
-    };
-    print STDERR "Return\n";
-
-    return;
 }
 
 
@@ -1013,11 +915,9 @@ set_list
     my $self = shift;
     # if params, list contents ??
 
-    #my $rv = $self->_fetch_all_queues();
-
     foreach ( values %{$self->_sets} )
     {
-        print 'Set ', $_->setname, ' - ', $_->comment, "\n";
+        $self->print( 'Set ', $_->setname, ' - ', $_->comment, "\n" );
     }
     return 0;
 }
@@ -1046,8 +946,8 @@ addset
         $self->_new_consumer( $self->consumer, $self->setname, $self->params, 1, 0 );
     }
 
-    print STDERR $rv->Dump
-        if $rv;
+    $self->print( $rv->Dump )
+        if $rv && $self->debug;
 
     return ($rv) ? 0 : 1;
 }
@@ -1194,7 +1094,7 @@ define_source
     my $self = shift;
 
     #
-    my ($src,$name,$queue,$handler,$params,$params_j);
+    my ($src,$name,$handler,$params,$params_j);
 
     # name must not already exist
     $name = $self->name;
@@ -1226,7 +1126,7 @@ define_source
                         $params_j );
     $self->db_warn( "define source failed ", 1 );
 
-    print STDERR "Source $name has been created, inactive\n";
+    $self->print( "Source $name has been created, inactive\n" );
     return 0;
 }
 
@@ -1252,7 +1152,7 @@ _set_source_active
     $self->dbh->do( "update sources set active = ? where name = ?", {}, $v, $name );
     $self->db_warn;
 
-    print STDERR "Source $name is now ", __active_string($v), "\n";
+    $self->print( "Source $name is now ", __active_string($v), "\n" );
     return 0;
 }
 
@@ -1265,8 +1165,8 @@ list_sources
     my $self = shift;
     my $sources = $self->_fetch_all_sources;
     map {
-        print "$_->{'name'}  $_->{'handler'}  $_->{'source'}  $_->{'comment'}  ",
-            __active_string($_->{'active'}), "\n";
+        $self->print( "$_->{'name'}  $_->{'handler'}  $_->{'source'}  $_->{'comment'}  ",
+            __active_string($_->{'active'}), "\n" );
     } @$sources;
 }
 
