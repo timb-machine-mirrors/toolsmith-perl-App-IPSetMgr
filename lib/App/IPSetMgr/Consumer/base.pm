@@ -11,8 +11,8 @@ use strict;
 
 package App::IPSetMgr::Consumer::base;
 
-use App::IPSetMgr::base;
-use base qw(App::IPSetMgr::base);
+use App::IPSetMgr::core;
+use base qw(App::IPSetMgr::core);
 
 sub
 new
@@ -25,6 +25,9 @@ new
             'name'      => undef,
             'type'      => undef,
             '_bulk'      => undef,
+
+            # The db setname which provides the entries
+            'setname'   => undef,
 
             # These are the counts of the ip_entries
             # we set these on bulkload
@@ -39,6 +42,8 @@ new
             '_size'     => undef,
             '_size_4'   => undef,
             '_size_6'   => undef,
+
+            'live'      => 0,
 
             }
             );
@@ -116,6 +121,15 @@ complete_load
 {
     my $self = shift;
     # perform post load steps
+}
+
+sub
+live_mode
+{
+    my $self = shift;
+    my $enable = shift;
+    # prepare for live data
+    $self->live( $enable );
 }
 
 1;

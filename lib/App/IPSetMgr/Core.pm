@@ -384,22 +384,8 @@ live_mode
     ## instantiate
     foreach $source( @$sources )
     {
-        $class = $source->handler;
-        $input = $class->new(
-                'main'          => $self,
-                'source'        => $source,
-
-                # let the hash in
-                $source->params,
-
-                # after the source params, so they only provide default
-                'debug'         => $self->debug,
-                'verbose'       => $self->verbose,
-            );
-
-        # And preflight it
-        $input->preflight_check;
-        push @handlers, $input;
+        $source->preflight_check;
+        push @handlers, $source;
     }
 
     $self->_live( \@handlers );
@@ -413,6 +399,8 @@ live_mode
     $SIG{INT} = \&_catch_sig;
     $App::IPSetMgr::reload = 0;
     $SIG{HUP} = \&_catch_hup;
+
+    $self->sets_go_live( 1 );
 
     $self->loop->run( \&live_loop, $self );
 
@@ -434,6 +422,30 @@ _catch_hup
 }
 
 sub
+sets_go_live
+{
+    my $self = shift;
+    my $enable = shift;
+    # And live mode needs to load any apply any active sets as a first step 
+    # And apply all sets so everything is present for the providers
+    # and prepare to receive updates
+    foreach( values %{$self->_sets} )
+    {
+        $_->live_mode( $enable );
+    }
+}
+
+sub
+reload_all_sets
+{
+    my $self = shift;
+    foreach( values %{$self->_sets} )
+    {
+        $_->reload;
+    }
+}
+
+sub
 do_reload
 {
     my $self = shift;
@@ -448,10 +460,7 @@ do_reload
     {
         $_->reload;
     }
-    foreach( values %{$self->_sets} )
-    {
-        $_->reload;
-    }
+    $self->reload_all_sets;
     return;
 }
 
@@ -604,10 +613,10 @@ preflight_check
             $dbh->do( 'create table if not exists sources(
                 name text not null unique,
                 handler text not null unique,
-                file text,
+                filename text,
                 source text,
                 comment text,
-                queue text,
+                setname text,
                 params_j text,
                 active integer default 0
                 );' );
@@ -1134,13 +1143,17 @@ _source_as_object
 {
     my $self = shift;
     my $row = shift;
-    return App::IPSetMgr::Source->new( 'main', $self,
-                'params'        => $self->_json_params_decode( $row->{'params_j'} ),
-                $row,
-                # defaults if not set in params
-                'debug'         => $self->debug,
-                'verbose'       => $self->verbose,
-            );
+    $self->print( "_source_as_object: ", Dumper($row) );
+
+    return $self->_new_class_object_from_row( $row->{'handler'}, $row, @_ );
+
+    #    return App::IPSetMgr::Source->new( 'main', $self,
+    #            'params'        => $self->_json_params_decode( $row->{'params_j'} ),
+    #            $row,
+    #            # defaults if not set in params
+    #            'debug'         => $self->debug,
+    #            'verbose'       => $self->verbose,
+    #        );
 }
 
 sub
@@ -1192,6 +1205,9 @@ define_source
     $self->require_valid_setname
         if $self->setname;
 
+    $self->print( "File named ", $self->filename, " does not currently exist - continuing\n" )
+        if $self->filename && ! -f $self->filename;
+
     $handler = $self->handler;
     $self->fail( "Provider handler not defined\n" )
         if ! $self->handler;
@@ -1203,9 +1219,10 @@ define_source
     # and does it convert to perl ? (and back for storage)
     $params_j = $self->_json_params_decode( $self->params, 1 ); # fails if invalid
 
-    $self->dbh->do( "insert into sources(name,handler,source,comment,queue,params_j,active) values(?,?,?,?,?,?,false)", {},
+    $self->dbh->do( "insert into sources(name,handler,source,comment,setname,filename,params_j,active) values(?,?,?,?,?,?,?,false)", {},
                         $name, $handler, $self->source,
-                        $self->comment, $self->queue,
+                        $self->comment, $self->setname,
+                        $self->filename,
                         $params_j );
     $self->db_warn( "define source failed ", 1 );
 

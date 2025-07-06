@@ -16,7 +16,8 @@ use strict;
 ## any command that fails will likely kill the pipe.
 ## -exists checks only behave cleanly in explicit
 ## circumstances (create must have identical params
-## which is tricky since you don't know them).
+## which is tricky since you might not know them or
+## that changed behind your back).
 ## swap operations fail unless both q exist,
 ## add/del require a -exist almost always.
 ##
@@ -377,6 +378,27 @@ reload
     $self->_finish_core
         if ! $post && $self->_fh;
 
+    return;
+}
+
+sub
+live_mode
+{
+    my $self = shift;
+    my $enable = shift;
+
+    $self->SUPER::live_mode( $enable);
+
+    # prepare for live data
+    # Reset to non-temp names
+
+    # close any existing handle
+    $self->_finish_core;
+    if ($enable)
+    {
+        $self->_prepare_set_names(0);
+        $self->_start( 0 );
+    }
     return;
 }
 

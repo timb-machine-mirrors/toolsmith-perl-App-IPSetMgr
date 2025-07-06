@@ -55,16 +55,21 @@ preflight_check
 {
     my $self = shift;
 
+    $self->print( "preflight_check: ", $self->Dump )
+        if $self->debug;
+
     # check we have minimum number of parameters for this
-    $self->fail( 1, "Input file not defined" )
-        if ! $self->filename;
     $self->fail( 1, "Setname not defined" )
         if ! $self->setname;
+    $self->_set( $self->require_valid_setname( $self->setname ) );
+
+    $self->fail( 1, "Input file not defined ", $self->filename )
+        if ! $self->filename;
 
     $self->open;
 
-    $self->print( $self->Dump )
-        if $self->debug;
+#    $self->print( $self->Dump )
+#        if $self->debug;
 
     return 1;
 }

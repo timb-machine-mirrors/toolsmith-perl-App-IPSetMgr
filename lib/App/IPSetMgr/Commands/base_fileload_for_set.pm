@@ -75,7 +75,7 @@ load_line
         if ! $ip;
 
     # Should now have everything
-    return $self->_set->AddIPEntries( $comment, $self->source || '', $ip );
+    return $self->_set->add_ip_entries( $comment, $self->source || '', $ip );
 }
 
 

@@ -56,6 +56,21 @@ new
     return $self;
 }
 
+sub
+Dump
+{
+    # We have a standard Dump routine rather that use a direct Dumper
+    # This allows us to filter out the 'main' reference during dump
+    # which would otherwise cause it to output details of our parent
+    # and every child object it has
+    my $self = shift;
+    my $d = Data::Dumper->new([$self], [ref($self)]);
+    $d->Indent( 2 );
+    $d->Sortkeys( sub { my $h = shift; return [ sort grep { !/^main$/} keys %$h ]; } );
+    return $d->Dump;
+}
+
+
 1;
 
 

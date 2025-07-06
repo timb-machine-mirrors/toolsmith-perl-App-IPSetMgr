@@ -62,6 +62,8 @@ new
 
             'consumers' => undef,
 
+            'live'      => 0,
+
             }
             );
 
@@ -314,13 +316,57 @@ DeleteIPEntries
 }
 
 sub
-AddIPEntries
+_new_applies
+{
+    my $self = shift;
+    my $rv = {
+        '4'     => [],
+        '6'     => [],
+        };
+    return $rv;
+}
+
+sub
+_add_to_applies
+{
+    my $self = shift;
+    my $rv = shift;
+    my $ip = shift;
+    my $family = shift;
+    push @{$rv->{$family}}, \{ 'ip_orig', $ip };
+}
+
+sub
+_add_live
+{
+    my $self = shift;
+    my $applies = shift;
+
+    my ($consumers,$consumer,$family);
+
+    # Who wants to know ?
+    $consumers = $self->consumers || $self->fetch_set_consumers;
+
+    foreach $family( qw( 4 6 ) )
+    {
+        next if ! scalar( @{$applies->{$family}} );
+        foreach $consumer( @$consumers )
+        {
+            $consumer->load_entries( $family, $applies->{$family} );
+        }
+    }
+}
+
+sub
+add_ip_entries
 {
     my $self = shift;
     my $comment = shift || '';
     my $src = shift || '';
 
-    my ($ip,$pure,$family);
+    my ($ip,$pure,$family,$add);
+
+    $add = $self->_new_applies;
 
     foreach my $ip( @_ )
     {
@@ -330,9 +376,39 @@ AddIPEntries
                         values(?,?,?,?,?) on conflict (ip_addr) do nothing", undef,
                     $pure, $ip, $family, $src, $comment );
 
+        $self->_add_to_applies( $add, $ip, $family );
+
         $self->db_warn( "Unable to insert ip_entries( ". $self->setname. ", $pure ) ", 1 );
     }
+    $self->_add_live( $add )
+        if $self->live;
 
+    return 1;
+}
+
+sub
+remove_ip_entries
+{
+    my $self = shift;
+    my $comment = shift || '';
+    my $src = shift || '';
+
+    my ($ip,$pure,$family,$remove);
+
+    $remove = $self->_new_applies;
+
+    foreach my $ip( @_ )
+    {
+        ($ip, $pure, $family) = __pure_ip_family( $ip );
+
+        $self->setdbh->do( "delete from ip_entries where ip_addr = ?", undef, $pure );
+
+        $self->_add_to_applies( $remove, $ip, $family );
+
+        $self->db_warn( "Unable to delete ip_entries( ". $self->setname. ", $pure ) ", 1 );
+    }
+    $self->_remove_live( $remove )
+        if $self->live;
     return 1;
 }
 
@@ -496,6 +572,34 @@ reload
 
     $self->endtimer( $t0 );
 
+}
+
+sub
+live_mode
+{
+    my $self = shift;
+    my $enable = shift || 0;
+
+    my ($current,$consumers,$consumer,$t0);
+
+    $current = $self->live;
+
+    return if $self->live == $enable;
+
+    # apply all
+    $self->reload
+        if $enable;
+
+    # and let each of the consumers set themselves up accordingly
+    $consumers = $self->consumers || $self->fetch_set_consumers;
+    foreach $consumer( @$consumers )
+    {
+        $consumer->live_mode( $enable );
+    }
+
+
+    $self->live( $enable );
+    return;
 }
 
 #################################################################

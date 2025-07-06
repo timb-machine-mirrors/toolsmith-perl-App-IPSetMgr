@@ -16,8 +16,8 @@ package App::IPSetMgr::Provider::base;
 
 $App::IPSetMgr::Provider::base::VERSION = '1.0';
 
-use App::IPSetMgr::base;
-use base qw(App::IPSetMgr::base);
+use App::IPSetMgr::core;
+use base qw(App::IPSetMgr::core);
 
 #use File::Basename;
 #use File::Watch;
@@ -35,7 +35,7 @@ new
 
     my $self = $class->SUPER::new( shift || {}, @_,
         {
-            'src'               => undef,
+            'source'            => undef,
             'comment'           => undef,
 
             # and where does it go
@@ -91,7 +91,8 @@ sub
 action_ips
 {
     my $self = shift;
-    $self->main->AddIPEntries( $self->queue, $self->comment, $self->src, @_ );
+    $self->print( "action_ips: ", map { $_->Dump; } @_ );
+    $self->_set->add_ip_entries( $self->comment, $self->source, @_ );
 }
 
 sub
