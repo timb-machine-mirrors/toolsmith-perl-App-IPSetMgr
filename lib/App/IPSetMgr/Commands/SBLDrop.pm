@@ -129,6 +129,10 @@ sblload
     
     $self->validate_params;
 
+    # remove old entries from this source
+    $self->_set->flush_set_source( $self->source )
+        if defined $self->source;
+
     $self->load( @_ );
 
     return 0;
