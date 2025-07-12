@@ -29,12 +29,14 @@ use strict;
  
 package App::IPSetMgr::Consumer::IPSets;
 
+$App::IPSetMgr::Consumer::IPSets::VERSION = '1.1';
+
 use App::IPSetMgr::Consumer::base;
 use base qw(App::IPSetMgr::Consumer::base);
 
-use Data::Dumper;
-$Data::Dumper::Indent = 1;
-$Data::Dumper::Sortkeys = 1;
+#use Data::Dumper;
+#$Data::Dumper::Indent = 1;
+#$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -49,24 +51,34 @@ new
         {
 
         'type'          => 'ipset',
-        'family'        => '4',
         'debug'         => 0,
 
         'maxsize'       => 65536,
         'expansion'     => 65536,
         'explicit_max'  => 0,
 
-        'outq'          => undef,
         '_fh'           => undef,
 
         # ipset names
-        'q_4'           => undef,
-        'q_6'           => undef,
+        'setname_v4'    => undef,
+        'setname_v6'    => undef,
+
+        # live ipset names
+        'liveset_v4'    => undef,
+        'liveset_v6'    => undef,
+
         }
         );
 
+    # we may already have v4/v6 setnames from db params
+    # but set defaults if not present
+    $self->setname_v4( $self->setname. '_4' )
+        if ! $self->setname_v4;
+    $self->setname_v6( $self->setname. '_6' )
+        if ! $self->setname_v6;
+
     # initialise to non-temp q names
-    $self->_prepare_set_names(0);
+    $self->_prepare_live_names(0);
 
     $self->print( "new Consumer::IPSets ", $self->Dump )
         if $self->debug;
@@ -274,12 +286,12 @@ _finish_core
 }
 
 sub
-_prepare_set_names
+_prepare_live_names
 {
     my $self = shift;
     my $temp = shift ? '_new_'. $$ : '';
-    $self->q_4( $self->setname. '_4'. $temp );
-    $self->q_6( $self->setname. '_6'. $temp );
+    $self->livename_v4( $self->setname_v4. $temp );
+    $self->livename_v6( $self->setname_v6. $temp );
 }
 
 
@@ -309,14 +321,14 @@ prepare_load
 
     $self->current_sizes( $counts )
         if $counts;
-    $self->_prepare_set_names(1);
+    $self->_prepare_live_names(1);
 
     # Create a control handle
     $self->_start( 1 );
 
     # create sets
-    $self->_set_create( $self->q_4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
-    $self->_set_create( $self->q_6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
+    $self->_set_create( $self->livename_v4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
+    $self->_set_create( $self->livename_v6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
 
     $self->maximum_sizes( { '4' => $m4, '6' => $m6 } );
 }
@@ -328,10 +340,9 @@ load_entries
     my $family = shift;
     my $rows = shift;
 
-    #print "load_entries: $family\n".Dumper($rows);
     # perform bulk load of rows.
     # family should be '4' or '6'
-    $self->_apply_to_set( ($family eq '4' ) ? $self->q_4 : $self->q_6, $rows );
+    $self->_apply_to_set( ($family eq '4' ) ? $self->livename_v4 : $self->livename_v6, $rows );
 }
 
 sub
@@ -340,30 +351,30 @@ complete_load
     my $self = shift;
     # perform post load steps
     #
-    my ($oq4,$oq6);
+    my ($oset4,$oset6);
 
     # Remember temp q names for rename
-    $oq4 = $self->q_4;
-    $oq6 = $self->q_6;
+    $oset4 = $self->livename_v4;
+    $oset6 = $self->livename_v6;
 
     # and close the stream handle.
     $self->_finish_core;
     # All subsequent action is perform on individual handles
 
     # Reset to non-temp names
-    $self->_prepare_set_names(0);
+    $self->_prepare_live_names(0);
 
     # Need to ensure real queues exist for the swap operation
-    $self->_simple_ensure_set( $self->q_4, '4' );
-    $self->_simple_ensure_set( $self->q_6, '6' );
+    $self->_simple_ensure_set( $self->livename_v4, '4' );
+    $self->_simple_ensure_set( $self->livename_v6, '6' );
 
     # And swap
-    $self->_set_swap( $oq4, $self->q_4 );
-    $self->_set_swap( $oq6, $self->q_6 );
+    $self->_set_swap( $oset4, $self->livename_v4 );
+    $self->_set_swap( $oset6, $self->livename_v6 );
 
     # and now we kill the non-live ones.
-    $self->_set_destroy( $oq4 );
-    $self->_set_destroy( $oq6 );
+    $self->_set_destroy( $oset4 );
+    $self->_set_destroy( $oset6 );
 
 
 }
@@ -397,7 +408,7 @@ live_mode
     $self->_finish_core;
     if ($enable)
     {
-        $self->_prepare_set_names(0);
+        $self->_prepare_live_names(0);
         $self->_start( 0 );
     }
     return;

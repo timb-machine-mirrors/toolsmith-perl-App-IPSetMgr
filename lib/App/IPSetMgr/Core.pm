@@ -15,7 +15,7 @@ use strict;
 
 package App::IPSetMgr::Core;
 
-$App::IPSetMgr::Core::VERSION = '1.0';
+$App::IPSetMgr::Core::VERSION = '1.1';
 
 use Getopt::Object;
 use base qw(Getopt::Object);
@@ -113,10 +113,11 @@ new
             'comment=s'         => '',
             'source=s'          => '',
 
-            'handler=s'         => undef,
+            #'handler=s'         => undef,
             'name=s'            => undef,
 
             'consumer=s'        => undef,
+            'provider=s'        => undef,
 
             'params=s'          => undef,
 
@@ -303,13 +304,32 @@ endtimer
 }
 
 sub
-run
+_run_core
 {
     my $self = shift;
+    my $command = shift;
 
     my ($cmd,$method,$timer);
 
-    $timer = $self->newtimer( 'run' );
+    $self->fail( 'Unknown command '.$command )
+        if ! exists $self->_cmds->{$command};
+
+    $timer = $self->newtimer( 'run '. $command );
+
+    # and on with the meat
+    $cmd = $self->_cmds->{$command};
+    $method = $cmd->{'method'};
+    $self->endtimer( $timer, " - applying method $method" );
+    $cmd->{'handler'}->$method( @_ );
+    $self->endtimer( $timer, " - completed method $method" );
+
+    return;
+}
+
+sub
+run
+{
+    my $self = shift;
 
     $self->command( 'apply' )
         if ! $self->command && $self->apply;
@@ -332,15 +352,7 @@ run
         $_->preflight_check;
     }
 
-    # and on with the meat
-    $cmd = $self->_cmds->{$self->command};
-    $method = $cmd->{'method'};
-    $self->endtimer( $timer, " - applying method $method" );
-    #$cmd->{'handler'}->main( undef );
-    #print Dumper($cmd->{'handler'});
-    #print $cmd->{'handler'}->Dump;
-    $cmd->{'handler'}->$method( @_ );
-    $self->endtimer( $timer, " - completed method $method" );
+    $self->_run_core( $self->command, @_ );
 
     return;
 }
@@ -898,7 +910,7 @@ sub
 add_consumer
 {
     my $self = shift;
-    $self->_new_consumer( $self->handler, $self->setname, $self->params, 1, 0 );
+    $self->_new_consumer( $self->consumer, $self->setname, $self->params, 1, 0 );
     return 0;
 }
 
@@ -939,11 +951,20 @@ addset
 
     my $rv = $self->_create_set_record( $self->setname, $self->comment );
 
+    if ( $rv && $self->filename )
+    {
+        # and a filename, so let's bulkload
+        $self->_run_core( 'bulkload', @_ );
+    }
+
     if ( $rv && $self->consumer )
     {
         # They have also nominated a consumer
         $self->_new_consumer( $self->consumer, $self->setname, $self->params, 1, 0 );
     }
+
+    $rv->apply_set;
+        if $self->apply;
 
     $self->print( $rv->Dump )
         if $rv && $self->debug;
@@ -1098,12 +1119,12 @@ define_source
     $self->print( "File named ", $self->filename, " does not currently exist - continuing\n" )
         if $self->filename && ! -f $self->filename;
 
-    $handler = $self->handler;
+    $handler = $self->provider;
     $self->fail( "Provider handler not defined\n" )
-        if ! $self->handler;
+        if ! $handler;
     # Is it known ?
-    $self->fail( "Unknown provider handler - ". $self->handler )
-        if ! ( $handler = $self->_known_provider_handler( $self->handler ) );
+    $self->fail( "Unknown provider handler - ". $handler )
+        if ! ( $handler = $self->_known_provider_handler( $handler ) );
 
     # Need validated params
     # and does it convert to perl ? (and back for storage)
