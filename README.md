@@ -42,8 +42,8 @@ ipsetmgr --command bulkload --setname enemies --filename enemies_ips
 Assign a consumer of a set as IPSets
 
 ```
-ipsetmgr --command consumer --setname friends --handler IPSets
-ipsetmgr --command consumer --setname enemies --handler IPSets
+ipsetmgr --command consumer --setname friends --consumer IPSets
+ipsetmgr --command consumer --setname enemies --consumer IPSets
 ```
 
 Apply the set data to the assigned
@@ -57,24 +57,31 @@ Additionally there is an --apply option which can be used along with another com
 
 ```
 ipsetmgr --command bulkload --setname friends --filename friends_ips --apply
-ipsetmgr --command consumer --setname friends --handler IPSets --apply
+ipsetmgr --command consumer --setname friends --consumer IPSets --apply
+```
+
+And since there is no conflict in parameter use for the previous ideas we can wrap everything up in one go
+
+```
+ipsetmgr --command addset --setname friends --consumer IPSets --filename friends_ips --apply --timings
+ipsetmgr --command addset --setname enemies --consumer IPSets --filename enemies_ips --apply --timings
 ```
 
 Load ASN data  (repeat when needed)
 
 ```
 curl -O https://iptoasn.com/data/ip2asn-combined.tsv.gz
-ipsetmgr --command asnload --file ip2asn-combined.tsv.gz
+ipsetmgr --command asnload --filename ip2asn-combined.tsv.gz
 ```
 
 Use the ASN data in a set
 
 ```
 ipsetmgr --command addset --setname asnblock
-ipsetmgr --command consumer --setname asnblock --handler IPSets
+ipsetmgr --command consumer --setname asnblock --consumer IPSets
 
 ipsetmgr --command asnsetentry --asn 44477 --setname asnblock --comment "stark spammers"
-ipsetmgr --command asnsetentry --asn 0 --setname asnblock --comment "block non-routed'
+ipsetmgr --command asnsetentry --asn 0 --setname asnblock --comment "block non-routed"
 
 ipsetmgr --command apply --setname asnblock
 ```
@@ -83,18 +90,18 @@ Use the ASN data in a different set
 
 ```
 ipsetmgr --command addset --setname asnlocal
-ipsetmgr --command consumer --setname asnlocal --handler IPSets
+ipsetmgr --command consumer --setname asnlocal --consumer IPSets
 
 ipsetmgr --command asnsetentry --asn 64499 --setname asnlocal --comment "local AS ips"
 
-ipsetmgr --command apply --setname asn64499
+ipsetmgr --command apply --setname asnlocal
 ```
 
 Updating the ASN data and applying to applicable sets
 
 ```
 curl -O https://iptoasn.com/data/ip2asn-combined.tsv.gz
-ipsetmgr --command asnload --file ip2asn-combined.tsv.gz --apply
+ipsetmgr --command asnload --filename ip2asn-combined.tsv.gz --apply
 ```
 
 Load the Spamhaus SBLDrop lists (repeat when needed)

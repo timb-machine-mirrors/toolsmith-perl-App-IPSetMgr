@@ -12,6 +12,41 @@ use strict;
 use App::IPSetMgr::Core;
 App::IPSetMgr::Core::__main();
 
+exit;
+
+###############################################################
+###############################################################
+
+__END__
+
+=head1 NAME
+
+ipsetmgr - utilty for managing and applying sets of IP data
+
+=head1 SYNOPSIS
+
+ipsetmgr --command something --setname nameofset --filename /var/tmp/somestuff
+
+=head1 OPTIONS
+
+=over 8
+
+=back
+
+=head1 AUTHOR
+
+Bernard Quatermass <toolsmith@quatermass.co.uk>
+
+=head1 COPYRIGHT AND LICENSE
+
+This software is copyright (c) 2025 by Bernard Quatermass.
+
+This is free software; you can redistribute it and/or modify it under
+the same terms as the Perl 5 programming language system itself.
+
+=cut
+
+
 #################################################################
 ## vi: sw=4 et
 #################################################################
