@@ -130,29 +130,6 @@ _simple_set_cmd
 }
 
 sub
-_simple_ensure_set
-{
-    my $self = shift;
-    my $setname = shift;
-    my $family = shift;
-
-    # This exists to ensure we can swap, but
-    # there is a problem with the -exist
-    # flag which requires you provide the exact
-    # matching parameters, which we may not know
-    # To avoid this killing the pipe, we run
-    # this as a separate command
-
-    my $cmd = join( ' ',
-        'create',
-        $setname,
-        'hash:net family',
-        ($family eq '4') ? 'inet':'inet6',
-        '-exist' );
-    $self->_simple_set_cmd( $cmd );
-}
-
-sub
 _calculate_set_size
 {
     my $self = shift;
@@ -201,16 +178,17 @@ _set_create
     my $family = shift;
     my $maxelem = shift;
 
-    my $cmd = join( ' ',
-        'create',
-        $setname,
-        'hash:net family',
-        ($family eq '4') ? 'inet':'inet6',
-        'maxelem',
-        $maxelem,
-        #'-exist -quiet' );
-        '-exist' );
-    $self->_simple_set_cmd( $cmd );
+    my (@p);
+
+    push @p, 'create', $setname,
+            'hash:net family', ($family eq '4') ? 'inet' : 'inet6';
+
+    push @p, 'maxelem', $maxelem
+        if $maxelem;
+
+    push @p, '-exist';
+
+    $self->_simple_set_cmd( join( ' ', @p ) );
 }
 
 sub
@@ -365,8 +343,14 @@ complete_load
     $self->_prepare_live_names(0);
 
     # Need to ensure real queues exist for the swap operation
-    $self->_simple_ensure_set( $self->liveset_v4, '4' );
-    $self->_simple_ensure_set( $self->liveset_v6, '6' );
+    # This exists to ensure we can swap, but
+    # there is a problem with the -exist
+    # flag which requires you provide the exact
+    # matching parameters, which we may not know
+    # We simply create without specifying a size then
+    # the swap operation can work
+    $self->_set_create( $self->liveset_v4, '4' );
+    $self->_set_create( $self->liveset_v6, '6' );
 
     # And swap
     $self->_set_swap( $oset4, $self->liveset_v4 );
