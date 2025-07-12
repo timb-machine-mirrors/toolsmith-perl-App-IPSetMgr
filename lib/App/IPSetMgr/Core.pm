@@ -1164,6 +1164,11 @@ sub
 do_init
 {
     my $self = shift;
+
+    if ( $self->filename )
+    {
+        # attempting to load an ipsets restore file
+    }
     # If we get this far the database has been correctly initialised.
     # So simply exit with success
     return 0;
