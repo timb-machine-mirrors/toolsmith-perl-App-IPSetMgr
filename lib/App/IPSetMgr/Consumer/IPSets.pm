@@ -290,8 +290,8 @@ _prepare_live_names
 {
     my $self = shift;
     my $temp = shift ? '_new_'. $$ : '';
-    $self->livename_v4( $self->setname_v4. $temp );
-    $self->livename_v6( $self->setname_v6. $temp );
+    $self->liveset_v4( $self->setname_v4. $temp );
+    $self->liveset_v6( $self->setname_v6. $temp );
 }
 
 
@@ -327,8 +327,8 @@ prepare_load
     $self->_start( 1 );
 
     # create sets
-    $self->_set_create( $self->livename_v4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
-    $self->_set_create( $self->livename_v6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
+    $self->_set_create( $self->liveset_v4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
+    $self->_set_create( $self->liveset_v6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
 
     $self->maximum_sizes( { '4' => $m4, '6' => $m6 } );
 }
@@ -342,7 +342,7 @@ load_entries
 
     # perform bulk load of rows.
     # family should be '4' or '6'
-    $self->_apply_to_set( ($family eq '4' ) ? $self->livename_v4 : $self->livename_v6, $rows );
+    $self->_apply_to_set( ($family eq '4' ) ? $self->liveset_v4 : $self->liveset_v6, $rows );
 }
 
 sub
@@ -354,8 +354,8 @@ complete_load
     my ($oset4,$oset6);
 
     # Remember temp q names for rename
-    $oset4 = $self->livename_v4;
-    $oset6 = $self->livename_v6;
+    $oset4 = $self->liveset_v4;
+    $oset6 = $self->liveset_v6;
 
     # and close the stream handle.
     $self->_finish_core;
@@ -365,12 +365,12 @@ complete_load
     $self->_prepare_live_names(0);
 
     # Need to ensure real queues exist for the swap operation
-    $self->_simple_ensure_set( $self->livename_v4, '4' );
-    $self->_simple_ensure_set( $self->livename_v6, '6' );
+    $self->_simple_ensure_set( $self->liveset_v4, '4' );
+    $self->_simple_ensure_set( $self->liveset_v6, '6' );
 
     # And swap
-    $self->_set_swap( $oset4, $self->livename_v4 );
-    $self->_set_swap( $oset6, $self->livename_v6 );
+    $self->_set_swap( $oset4, $self->liveset_v4 );
+    $self->_set_swap( $oset6, $self->liveset_v6 );
 
     # and now we kill the non-live ones.
     $self->_set_destroy( $oset4 );
@@ -423,7 +423,7 @@ live_entry
     $self->_start( 0 )
         if ! $self->_fh;
 
-    $self->apply_to_set( @_ );
+    $self->_apply_to_set( @_ );
 
     ## TODO: need to either count how many, return how many
     ## and/or run a min-left variable to know when to reload

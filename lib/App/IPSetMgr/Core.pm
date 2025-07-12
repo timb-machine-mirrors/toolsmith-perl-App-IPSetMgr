@@ -963,7 +963,7 @@ addset
         $self->_new_consumer( $self->consumer, $self->setname, $self->params, 1, 0 );
     }
 
-    $rv->apply_set;
+    $rv->apply_set
         if $self->apply;
 
     $self->print( $rv->Dump )
