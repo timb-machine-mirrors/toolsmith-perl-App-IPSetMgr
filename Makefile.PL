@@ -9,7 +9,7 @@ WriteMakefile
     NAME          => 'App::IPSetMgr',
     AUTHOR        => 'Bernard Quatermass <toolsmith@quatermass.co.uk>',
     VERSION_FROM  => 'lib/App/IPSetMgr/Core.pm',
-    #ABSTRACT_FROM => 'lib/App/IPSetMgr/Core.pm',
+    ABSTRACT_FROM => 'bin/ipsetmgr',
     LICENSE       => 'perl',
     PREREQ_PM     => {
         # Modules from the toolsmith
