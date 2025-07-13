@@ -89,7 +89,7 @@ _new_handle
     my $fname = $bulk ? '| nft -f -' : '| nft -i';
 
     $fname .= ' >/dev/null 2>/dev/null'
-        if $self->debug;
+        if ! $self->debug;
 
     $self->print( "_new_handle: $fname" )
 	if $self->verbose;

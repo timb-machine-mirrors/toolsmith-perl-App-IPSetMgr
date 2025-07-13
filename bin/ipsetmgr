@@ -9,6 +9,8 @@
 
 use strict;
 
+our $VERSION = '1.2';
+
 use App::IPSetMgr::Core;
 App::IPSetMgr::Core::__main();
 

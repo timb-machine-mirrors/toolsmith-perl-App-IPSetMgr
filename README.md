@@ -46,7 +46,7 @@ ipsetmgr --command consumer --setname friends --consumer IPSets
 ipsetmgr --command consumer --setname enemies --consumer IPSets
 ```
 
-Apply the set data to the assigned
+Apply the set data to the assigned consumers
 
 ```
 ipsetmgr --command apply --setname friends --timings
@@ -66,6 +66,20 @@ And since there is no conflict in parameter use for the previous ideas we can wr
 ipsetmgr --command addset --setname friends --consumer IPSets --filename friends_ips --apply --timings
 ipsetmgr --command addset --setname enemies --consumer IPSets --filename enemies_ips --apply --timings
 ```
+
+Not into using IPSets ? No problem, try nftables.
+
+```
+ipsetmgr --command addset --setname friends --consumer NFTables --filename friends_ips --apply --timings
+ipsetmgr --command addset --setname enemies --consumer NFTables --filename enemies_ips --apply --timings
+```
+
+Land of plenty, multiple consumers
+
+```
+ipsetmgr --command consumer --setname friends --consumer NFTables --apply
+```
+
 
 Load ASN data  (repeat when needed)
 

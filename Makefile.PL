@@ -8,7 +8,7 @@ WriteMakefile
 (
     NAME          => 'App::IPSetMgr',
     AUTHOR        => 'Bernard Quatermass <toolsmith@quatermass.co.uk>',
-    VERSION_FROM  => 'lib/App/IPSetMgr/Core.pm',
+    VERSION_FROM  => 'bin/ipsetmgr',
     ABSTRACT_FROM => 'bin/ipsetmgr',
     LICENSE       => 'perl',
     PREREQ_PM     => {
@@ -25,6 +25,7 @@ WriteMakefile
         'Pod::Usage'            => 0,
         'Data::Dumper'          => 0,
         'DBI'                   => 0,
+        'DBD::SQLite'           => 0,
         'Devel::StackTrace'     => 0,
         'JSON'                  => 0,
         'Module::Pluggable'     => 0,
