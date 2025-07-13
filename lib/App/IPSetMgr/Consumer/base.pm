@@ -97,6 +97,46 @@ maximum_sizes
 }
 
 sub
+calculate_set_size
+{
+    my $self = shift;
+    my $count = shift;
+    my $expansion = shift || 65536;
+    my $explicit_max = shift || 0;
+
+    my ($e,$maxelem,$mod,$halfmod);
+
+
+    if ( $explicit_max )
+    {
+        $maxelem = $explicit_max;
+    }
+    else
+    {
+
+        $mod     = 65536;
+        $halfmod = 32768;
+
+        # How much room to allow for expansion
+        $e = $expansion;
+        $e = $mod
+            if $e < $mod;
+        # and make it modulo $mod;
+        $e = int($e / $mod) * $mod;
+
+        if ( $count < $halfmod )
+        {
+            $maxelem = $mod;
+        }
+        else
+        {
+            $maxelem = ( (int($count / $mod) + 1 ) * $mod ) + $e;
+        }
+    }
+    return $maxelem;
+}
+
+sub
 prepare_load
 {
     my $self = shift;

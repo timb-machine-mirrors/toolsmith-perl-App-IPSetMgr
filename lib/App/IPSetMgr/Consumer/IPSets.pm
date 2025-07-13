@@ -129,46 +129,6 @@ _simple_set_cmd
     }
 }
 
-sub
-_calculate_set_size
-{
-    my $self = shift;
-    my $count = shift;
-    my $expansion = shift || 65536;
-    my $explicit_max = shift || 0;
-
-    my ($e,$maxelem,$mod,$halfmod);
-
-
-    if ( $explicit_max )
-    {
-        $maxelem = $self->explicit_max;
-    }
-    else
-    {
-
-        $mod     = 65536;
-        $halfmod = 32768;
-
-        # How much room to allow for expansion
-        # 
-        $e = $expansion;
-        $e = $mod
-            if $e < $mod;
-        # and make it modulo $mod;
-        $e = int($e / $mod) * $mod;
-
-        if ( $count < $halfmod )
-        {
-            $maxelem = $mod;
-        }
-        else
-        {
-            $maxelem = ( (int($count / $mod) + 1 ) * $mod ) + $e;
-        }
-    }
-    return $maxelem;
-}
 
 sub
 _set_create
@@ -305,8 +265,8 @@ prepare_load
     $self->_start( 1 );
 
     # create sets
-    $self->_set_create( $self->liveset_v4, '4', $m4 = $self->_calculate_set_size( $self->_count_4 ) );
-    $self->_set_create( $self->liveset_v6, '6', $m6 = $self->_calculate_set_size( $self->_count_6 ) );
+    $self->_set_create( $self->liveset_v4, '4', $m4 = $self->calculate_set_size( $self->_count_4 ) );
+    $self->_set_create( $self->liveset_v6, '6', $m6 = $self->calculate_set_size( $self->_count_6 ) );
 
     $self->maximum_sizes( { '4' => $m4, '6' => $m6 } );
 }
