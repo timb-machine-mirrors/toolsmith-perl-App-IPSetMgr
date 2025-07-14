@@ -973,13 +973,30 @@ addset
 }
 
 sub
-apply_sets
+_apply_these_sets
+{
+    my $self = shift;
+
+    my %applied;
+    foreach my $set( @_ )
+    {
+        # silently skip if already handled
+        next if exists $applied{$set->setname};
+        $set->apply_set;
+        $applied{$set->setname} = 1;
+    }
+
+    return 0;
+}
+
+sub
+apply_named_sets
 {
     my $self = shift;
 
     my ($sname,$set,@sets);
 
-    foreach $sname( $self->setname, @_ )
+    foreach $sname( @_ )
     {
         next if ! length($sname);
         if ( $sname eq 'ALL' )
@@ -996,17 +1013,17 @@ apply_sets
     $self->fail( "No valid setnames provided" )
         if ! scalar( @sets );
 
+    return $self->_apply_these_sets( @sets );
+}
 
-    my %applied;
-    foreach $set( @sets )
-    {
-        # silently skip if already handled
-        next if exists $applied{$set->setname};
-        $set->apply_set;
-        $applied{$set->setname} = 1;
-    }
+sub
+apply_sets
+{
+    my $self = shift;
 
-    return 0;
+    my ($sname,$set,@sets);
+
+    return $self->apply_named_sets( $self->setname, @_ );
 }
 
 #################################################################

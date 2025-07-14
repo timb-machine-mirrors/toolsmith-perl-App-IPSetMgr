@@ -79,11 +79,13 @@ new
             # add/remove a given AS
             # asn is verified as  /^(as)?\d+$/
             # and stored as digit only
-            'asnsetentry'  => 'asnsetentry',
+            'asnsetentry'       => 'asnsetentry',
 
             # Simple shortcuts
             'asnblock'  => 'asnblock',
             'asnunblock'=> 'asnunblock',
+
+            'asnsetlist'        => 'asnsetlist',
 
 
             # given range should be included whilst in given AS
@@ -200,6 +202,8 @@ ensure_db
         );' );
     $self->db_warn;
     $dbh->do( 'create unique index if not exists asn_set_entry_idx on asn_set_entry( asn, setname );' );
+    $self->db_warn;
+    $dbh->do( 'create index if not exists asn_setname_idx on asn_set_entry( setname );' );
     $self->db_warn;
 
     # TODO: define tables to allow blocking of
@@ -546,7 +550,7 @@ add_asn
 }
 
 sub
-_generate_all_asn_entry_queue
+_generate_all_asn_entry_set
 {
     my $self = shift;
 
@@ -572,7 +576,7 @@ _generate_all_asn_entry_queue
 
             $set->flush_set_source( $source );
 
-            # add all the queue entries for these ranges
+            # add all the set entries for these ranges
             foreach my $range( @$ranges )
             {
                 $set->add_ip_entries( '', $source,
@@ -605,7 +609,7 @@ _flush_all_asn_entry_setname
     foreach $setname( $self->_fetch_all_asn_entry_setnames )
     {
         $set = $self->require_valid_setname( $setname );
-	# Flush all entries for this queue
+	# Flush all entries for this set
         $set->flush_set;
     }
     return;
@@ -621,7 +625,7 @@ _add_asn_set_entry_ip_entries
 
     my $source = __AS_str( $asn );
 
-    # add all the queue entries for these ranges
+    # add all the set entries for these ranges
     foreach my $range( @$ranges )
     {
 	$set->add_ip_entries( '', $source,
@@ -631,11 +635,11 @@ _add_asn_set_entry_ip_entries
 }
 
 sub
-_regenerate_all_asn_entry_queue
+_regenerate_all_asn_entry_set
 {
     my $self = shift;
 
-    my ($allasn, $flushed, $asn, $set_entries, $set_entry, $ranges, $range, $queue, $cidr );
+    my ($allasn, $flushed, $asn, $set_entries, $set, $ranges, $range, $cidr );
 
     # And now for simplicity we regenerate everything
     $self->_flush_all_asn_entry_setname;
@@ -646,9 +650,9 @@ _regenerate_all_asn_entry_queue
         $set_entries = $self->_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
 
-        foreach $set_entry( @$set_entries )
+        foreach $set( @$set_entries )
         {
-            $self->_add_asn_set_entry_ip_entries( $asn, $set_entry->{'setname'}, $ranges );
+            $self->_add_asn_set_entry_ip_entries( $asn, $set->{'setname'}, $ranges );
         }
     }
 }
@@ -658,8 +662,8 @@ apply_all_asn_set
 {
     my $self = shift;
 
-    ## And now we can signal to reapply all those queues
-    $self->main->_apply_these_queues( $self->_fetch_all_asn_entry_setnames );
+    ## And now we can signal to reapply all those sets
+    $self->main->apply_named_sets( $self->_fetch_all_asn_entry_setnames );
     return;
 }
 
@@ -790,9 +794,9 @@ asnload
     print STDERR "Old ASN cleanup - completes\n";
 
     # And now for simplicity we regenerate everything
-    print STDERR "Regenerate all queue entries for ASN entries - begins\n";
-    $self->_regenerate_all_asn_entry_queue;
-    print STDERR "Regenerate all queue entries for ASN entries - completes\n";
+    print STDERR "Regenerate all set entries for ASN entries - begins\n";
+    $self->_regenerate_all_asn_entry_set;
+    print STDERR "Regenerate all set entries for ASN entries - completes\n";
 
     # and reapply ???
     $self->apply_all_asn_set
@@ -840,7 +844,7 @@ asnbuild
     my $self = shift;
 
     # And now for simplicity we regenerate everything
-    $self->_regenerate_all_asn_entry_queue;
+    $self->_regenerate_all_asn_entry_set;
 
     # and reapply ???
     $self->apply_all_asn_set
@@ -878,7 +882,7 @@ _unblockasnset
     my $delete = shift;
     my $ranges = shift || $self->_ranges_for_asn( $asn );
 
-    # Remove all the queue entries for these ranges
+    # Remove all the set entries for these ranges
     foreach my $range( @$ranges )
     {
         # Now get cidr set
@@ -886,7 +890,7 @@ _unblockasnset
                  Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     # and remove the block
-    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and queue = ?', undef, $asn, $set->{'setname'} )
+    $self->asndbh->do( 'delete from asn_set_entry where asn = ? and set = ?', undef, $asn, $set->{'setname'} )
         if $delete;
     $self->db_warn;
 
@@ -905,7 +909,6 @@ _asnadd
 
     print STDERR "_asnadd: Entry\n";
 
-    # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
     if ($asnblock)
@@ -922,14 +925,14 @@ _asnadd
     {
         $self->fail( "asn entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. " failed\n" );
     }
-    # create internal queue if not exists
+
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
     $self->_show_asnblock( $asnblock );
 
     # create asn_set_entry row
     $self->_add_asn_set_entry_ip_entries( $asninfo->{'asn'}, $setinfo );
 
-    $self->main->_apply_these_queues( $setinfo->setname )
+    $setinfo->apply
         if $self->apply;
 }
 
@@ -944,13 +947,11 @@ _asnremove
     my ($asnblock);
     print STDERR "_asnremove: Entry\n";
 
-    # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
-    $self->fail( "No queue entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. "\n" )
+    $self->fail( "No set entry for ". $asninfo->{'asn'}. '/'. $setinfo->setname. "\n" )
         if ! $asnblock;
 
-    # create internal queue if not exists
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
     $self->_show_asnblock( $asnblock );
 
@@ -960,7 +961,7 @@ _asnremove
     # remove asn_set_entry rows
     $self->_remove_asn_set_entry( $asninfo->{'asn'}, $setinfo->setname );
 
-    $self->main->_apply_these_queues( $setinfo->setname )
+    $setinfo->apply
         if $self->apply;
 
 
@@ -1015,7 +1016,31 @@ asnsetentry
 {
     my $self = shift;
 
-    # we require an asn and a queue name
+    # we require an asn and a set name
+    my ($asninfo,$set,$rv);
+
+    $set = $self->require_valid_setname;
+
+    $self->fail( "No ASN provided either as --asn XXXX or parameters\n" )
+        if ! defined $self->_asn && ! scalar(@_);
+
+    $rv = 1;
+
+    $rv &&= $self->_asnsetentry( $set, $self->_asn )
+        if defined $self->_asn;
+
+    $rv &&= $self->_asnsetentry( $set, @_ )
+        if scalar( @_ );
+
+    return $rv;
+}
+
+sub
+asnsetlist
+{
+    my $self = shift;
+
+    # we require an asn and a set name
     my ($asninfo,$set,$rv);
 
     $set = $self->require_valid_setname;
@@ -1050,7 +1075,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Commands::ASN> - asn data and asn queue management
+B<App::IPSetMgr::Commands::ASN> - asn data and asn set management
 
 =head1 SYNOPSIS
 
