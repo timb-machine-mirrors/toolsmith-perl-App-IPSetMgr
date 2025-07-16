@@ -1,5 +1,5 @@
 Name:           perl-App-IPSetMgr
-Version:        1.2
+Version:        1.3
 Release:        1%{?dist}
 Summary:        Tool for managing IP/CIDR sets
 
@@ -53,6 +53,10 @@ make test
 %{_mandir}/man1/*.1*
 
 %changelog
+* Wed Jul 16 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.3-1
+- remove last vestiges of queue references
+- adjust Makefile.PL to use correct EXE ref
+
 * Sun Jul 13 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.2-1
 - Added IPSetsDummy and NFTables consumers
 

@@ -172,7 +172,7 @@ _start
 
     # We make the distinction between a bulk operation and
     # a single (or limited set) op because the restore option
-    # commits when the queue context changes so large operations
+    # commits when the set context changes so large operations
     # take effect after all the loading completes and allow for
     # less interference with intended q use.
     # with the '-' version a given input line is acted on immediately
@@ -302,7 +302,7 @@ complete_load
     # Reset to non-temp names
     $self->_prepare_live_names(0);
 
-    # Need to ensure real queues exist for the swap operation
+    # Need to ensure real sets exist for the swap operation
     # This exists to ensure we can swap, but
     # there is a problem with the -exist
     # flag which requires you provide the exact

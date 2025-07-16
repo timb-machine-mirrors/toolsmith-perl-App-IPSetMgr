@@ -1080,7 +1080,7 @@ B<App::IPSetMgr::Commands::ASN> - asn data and asn set management
 =head1 SYNOPSIS
 
 This module handles loading of ASN IP Range data and the
-management of queues that contain range data for given ASN.
+management of sets that contain range data for given ASN.
 
 =head2 asnload
 
@@ -1113,7 +1113,7 @@ and asn_set_entry.
 
 =head2 asnbuild
 
-Flush and rebuild all queues referenced in asn_set_entry with the
+Flush and rebuild all sets referenced in asn_set_entry with the
 current data from the asn_entry table.
 
 
@@ -1122,7 +1122,7 @@ current data from the asn_entry table.
 Converts all asn_range records for the supplied ASN into CIDR-based
 items and adds them to the supplied Q.
 
-Addition to a queue,
+Addition to a set,
 
     ipsetmgr --command asnsetentry --setname q_asn_block [--asn XXXX] [ XXX, ...]
 
@@ -1142,7 +1142,7 @@ At least one ASN must be supplied in all cases.
 There are two special automatic asn/range functions that can be enabled/disabled.
 
 The first is a set of ranges corresponding to private IP address which can be
-used in a queue. This is helpful as the current ASN data source places these ranges
+used in a set. This is helpful as the current ASN data source places these ranges
 in ASN 0, marked as "Not routed".  Whilst correctly configured border gateways
 would use this information to ensure private space was not routed to the
 outside world this status is not appropriate within the border. To avoid problems

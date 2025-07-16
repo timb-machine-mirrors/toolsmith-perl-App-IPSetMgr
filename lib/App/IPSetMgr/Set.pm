@@ -440,8 +440,8 @@ _fetch_ip_entries
 
     my $t0 = $self->newtimer( '_fetch_ip_entries '.$self->setname. ' family '. $family );
     #my $rows = $self->setdbh->selectall_arrayref(
-    #    "SELECT ip_orig from ip_entries where queue = ? and ip_family = ? order by ip_addr limit 1000 offset ?",
-    #    { Slice => {} }, $queue, $family, $offset );
+    #    "SELECT ip_orig from ip_entries where and ip_family = ? order by ip_addr limit 1000 offset ?",
+    #    { Slice => {} }, $family, $offset );
     my ($rows);
 
     if ($offset)

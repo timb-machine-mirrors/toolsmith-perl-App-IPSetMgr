@@ -38,7 +38,7 @@ WriteMakefile
     BUILD_REQUIRES => {
     },
     EXE_FILES => [
-        'lib/App/IPSetMgr/Core.pm'
+        'bin/ipsetmgr'
     ],
     META_MERGE    => {
         'meta-spec' => { version => 2 },

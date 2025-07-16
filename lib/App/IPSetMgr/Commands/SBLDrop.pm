@@ -154,7 +154,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Commands::SBLLoad> - Bulk load queue data
+B<App::IPSetMgr::Commands::SBLLoad> - Bulk load set data
 
 =head1 SYNOPSIS
 

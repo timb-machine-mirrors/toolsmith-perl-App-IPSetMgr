@@ -65,14 +65,14 @@ parse_line
     # ipset save
     if ( $b[0] eq 'add' )
     {
-        # queuename followed by IP
+        # set name followed by IP
         # $b[2] = IP.
         shift @b;
         shift @b;
     }
     else
     {
-        # assume ipt which is basically the same verb & queue 
+        # assume ipt which is basically the same verb & set 
     }
 
     if ( ! ( $l = App::IPSetMgr::Util::IP->new( $b[0] ) ) )
@@ -133,7 +133,7 @@ __END__
 
 =head1 NAME
 
-B<App::IPSetMgr::Commands::BulkLoad> - Bulk load queue data
+B<App::IPSetMgr::Commands::BulkLoad> - Bulk load set data
 
 =head1 SYNOPSIS
 
