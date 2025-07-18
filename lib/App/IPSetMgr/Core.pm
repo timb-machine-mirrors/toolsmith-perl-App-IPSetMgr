@@ -410,6 +410,7 @@ live_mode
     $SIG{HUP} = \&_catch_hup;
 
     $self->sets_go_live( 1 );
+    $self->set_read_handles;
 
     $self->loop->run( \&live_loop, $self );
 
@@ -473,6 +474,21 @@ do_reload
     return;
 }
 
+sub
+set_read_handles
+{
+    my $self = shift;
+    $self->loop->reset_all_handles();
+
+    foreach my $handler( @{$self->_live} )
+    {
+        $self->loop->add_read_handles( $handler->get_read_handles );
+    }
+
+    return;
+}
+
+
 
 sub
 live_loop
@@ -493,6 +509,7 @@ live_loop
     }
     $self->loop->stop()
         if $App::IPSetMgr::interrupt;
+    $self->set_read_handles;
 }
 
 

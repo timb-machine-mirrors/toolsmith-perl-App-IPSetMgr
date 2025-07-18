@@ -40,7 +40,7 @@ new
             # Default handler will either use the whole line after chomping,
             # or perform split on whitespace
             'field'             => undef,
-            '_fh'               => undef,
+            'fh'                => undef,
 
         } );
 
@@ -48,17 +48,26 @@ new
 }
 
 sub
+get_read_handles
+{
+    my $self = shift;
+    return $self->fh
+        if $self->fh;
+    return;
+}
+
+sub
 open
 {
     my $self = shift;
-    $self->_fh( undef );
+    $self->fh( undef );
 }
 
 sub
 close
 {
     my $self = shift;
-    $self->_fh( undef );
+    $self->fh( undef );
 }
 
 sub
@@ -96,13 +105,15 @@ poll
     my $self = shift;
     # Example, probably want additional filtering on this
     my ($line,$ip);
-    print STDERR "In poll\n";
-    if ($self->_fh)
+    print STDERR "In poll\n"
+        if $self->debug;
+    if ($self->fh)
     {
         # either a File::Watch like object, or a file handle in nonblocking
-        while( defined( $line = $self->_fh->getline ) )
+        while( defined( $line = $self->fh->getline ) )
         {
-            print STDERR "got line $line\n";
+            print STDERR "got line $line\n"
+                if $self->debug;
             $self->action_ips( $ip )
                 if $ip = $self->parse_line( $line );
         }
