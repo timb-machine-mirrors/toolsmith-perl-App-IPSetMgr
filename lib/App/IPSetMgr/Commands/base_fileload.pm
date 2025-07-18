@@ -9,7 +9,7 @@ use strict;
 #################################################################
 #################################################################
 ##
-## class for ASN specifics
+## base class for commands that load files
 ##
 #################################################################
 #################################################################
@@ -24,7 +24,7 @@ use base qw(App::IPSetMgr::Common::base);
 use App::IPSetMgr::Util::IP;
 use App::IPSetMgr::Util::Progress;
 
-use IO::File;
+use IO::Uncompress::AnyUncompress qw($AnyUncompressError) ;
 
 #################################################################
 #################################################################
@@ -103,47 +103,28 @@ load_from_fh
 }
 
 sub
-load_named_file
+load_files
 {
     my $self = shift;
-    my($fname,$fh,$cnt);
+    my($fname,$fh,$cnt,$knownas);
 
     foreach $fname( @_ )
     {
         $self->fail( "File does not exist - $fname" )
-            if ! -f $fname;
+            if ! -f $fname && $fname ne '-';
 
-        $fh = IO::File->new( $fname, 'r' );
+        $knownas = ($fname ne '-') ? 'STDIN' : $fname;
 
-        $self->fail( "Unable to open file $fname - $!" )
+        $fh = new IO::Uncompress::AnyUncompress $fname;
+
+        $self->fail( "Unable to open file $knownas - $AnyUncompressError" )
             if ! $fh;
 
-        print STDERR "Loading $fname\n";
+        print STDERR "Loading $knownas\n";
         $cnt = $self->load_from_fh( $fh, $self->interactive );
         print STDERR "Loaded $cnt entries\n";
 
         $fh->close;
-    }
-}
-
-sub
-load_files
-{
-    my $self = shift;
-    my($fname,$fh,$fmt,$line,$loaded);
-    foreach $fname( @_ )
-    {
-        if ( $fname eq '-' )
-        {
-            # stdin load
-            print STDERR "Loading from STDIN";
-            my $cnt = $self->_bulkload_from_fh( \*STDIN, $self->interactive );
-            print STDERR "Loaded $cnt entries\n";
-        }
-        else
-        {
-            $self->load_named_file( $fname );
-        }
     }
 }
 
