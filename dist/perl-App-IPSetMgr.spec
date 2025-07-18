@@ -1,5 +1,5 @@
 Name:           perl-App-IPSetMgr
-Version:        1.4
+Version:        1.4.1
 Release:        1%{?dist}
 Summary:        Tool for managing IP/CIDR sets
 
@@ -75,6 +75,9 @@ make test
 %{_mandir}/man1/*.1*
 
 %changelog
+* Fri Jul 17 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.4.1-1
+- Get correct test to determine displayable filename on bulkloads
+
 * Thu Jul 17 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.4-1
 - Improve ASN load to use internal --source tagging for addition/removal
 - Incorporate IO::Compress to allow automatic reading of compressed files
