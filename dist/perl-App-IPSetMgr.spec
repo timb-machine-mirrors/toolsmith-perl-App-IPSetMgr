@@ -36,7 +36,7 @@ Requires:       perl(Module::Pluggable)
 Requires:       perl(Net::CIDR)
 Requires:       perl(Net::IP)
 Requires:       perl(Time::HiRes)
-Requires:       perl(IO::Compress)
+Requires:       perl(IO::Uncompress::AnyUncompress)
 
 %{?perl_default_filter}
 
