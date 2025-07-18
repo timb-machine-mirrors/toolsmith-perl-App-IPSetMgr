@@ -113,7 +113,7 @@ load_files
         $self->fail( "File does not exist - $fname" )
             if ! -f $fname && $fname ne '-';
 
-        $knownas = ($fname ne '-') ? 'STDIN' : $fname;
+        $knownas = ($fname eq '-') ? 'STDIN' : $fname;
 
         $fh = new IO::Uncompress::AnyUncompress $fname;
 
