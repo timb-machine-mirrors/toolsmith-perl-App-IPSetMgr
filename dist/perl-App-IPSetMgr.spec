@@ -1,5 +1,5 @@
 Name:           perl-App-IPSetMgr
-Version:        1.3
+Version:        1.4
 Release:        1%{?dist}
 Summary:        Tool for managing IP/CIDR sets
 
@@ -10,11 +10,34 @@ Source0:        perl-App-IPSetMgr-%{version}.tgz
 BuildArch:      noarch
 # Correct for lots of packages, other common choices include eg. Module::Build
 BuildRequires:  perl(ExtUtils::MakeMaker)
+
+# TODO: work out if we have a simpler baseline (5.16 maybe ?)
+#Requires:       perl(:MODULE_COMPAT_%(eval "`%{__perl} -V:version`"; echo $version))
 Requires:       perl(:MODULE_COMPAT_%(eval "`%{__perl} -V:version`"; echo $version))
+
+# From the toolsmith collection
 Requires:       perl(Class::Accessorize)
 Requires:       perl(Getopt::Object)
-Requires:       perl(Time::Local)
+Requires:       perl(File::DirScan)
+Requires:       perl(Proc::Simple::Loop)
+Requires:       perl(File::Watch)
+
+# and general core and others
+Requires:       perl(Class::Accessor)
 Requires:       perl(Pod::Usage)
+Requires:       perl(File::Basename)
+Requires:       perl(IO::File)
+Requires:       perl(Pod::Usage)
+Requires:       perl(Data::Dumper)
+Requires:       perl(DBI)
+Requires:       perl(DBD::SQLite)
+Requires:       perl(Devel::StackTrace)
+Requires:       perl(JSON)
+Requires:       perl(Module::Pluggable)
+Requires:       perl(Net::CIDR)
+Requires:       perl(Net::IP)
+Requires:       perl(Time::HiRes)
+Requires:       perl(IO::Compress)
 
 %{?perl_default_filter}
 
@@ -53,6 +76,10 @@ make test
 %{_mandir}/man1/*.1*
 
 %changelog
+* Thu Jul 17 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.4-1
+- Improve ASN load to use internal --source tagging for addition/removal
+- Incorporate IO::Compress to allow automatic reading of compressed files
+
 * Wed Jul 16 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.3-1
 - remove last vestiges of queue references
 - adjust Makefile.PL to use correct EXE ref

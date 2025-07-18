@@ -32,6 +32,7 @@ WriteMakefile
         'Net::CIDR'             => 0,
         'Net::IP'               => 0,
         'Time::HiRes'           => 0,
+        'IO::Compress'          => 0,
     },
     TEST_REQUIRES => {
     },
