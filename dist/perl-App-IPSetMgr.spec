@@ -12,7 +12,6 @@ BuildArch:      noarch
 BuildRequires:  perl(ExtUtils::MakeMaker)
 
 # TODO: work out if we have a simpler baseline (5.16 maybe ?)
-#Requires:       perl(:MODULE_COMPAT_%(eval "`%{__perl} -V:version`"; echo $version))
 Requires:       perl(:MODULE_COMPAT_%(eval "`%{__perl} -V:version`"; echo $version))
 
 # From the toolsmith collection
