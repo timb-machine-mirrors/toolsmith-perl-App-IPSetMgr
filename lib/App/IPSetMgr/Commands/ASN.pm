@@ -550,6 +550,30 @@ add_asn
 }
 
 sub
+_sets_of_set_entries_for_asn
+{
+    my $self = shift;
+    my $asn = shift;
+
+    my ($set_entries,$set_entry,@sets,$setname,$set);
+
+    $set_entries = $self->_set_entries_for_asn( $asn );
+
+    foreach $set_entry( @$set_entries )
+    {
+	$setname = $set_entry->{'setname'};
+	if ( ! ( $set = $self->require_valid_setname( $setname ) ) )
+	{
+	    $self->print( "Skipping invalid set $setname for $asn" );
+	    next;
+	}
+	push @sets, $set;
+    }
+    return wantarray ? @sets : \@sets;
+}
+
+
+sub
 _generate_all_asn_entry_set
 {
     my $self = shift;
@@ -561,18 +585,12 @@ _generate_all_asn_entry_set
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
-        $set_entries = $self->_set_entries_for_asn( $asn );
+        $set_entries = $self->_sets_of_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
         $source = __AS_str( $asn );
 
-        foreach $set_entry( @$set_entries )
+        foreach $set( @$set_entries )
         {
-            $setname = $set_entry->{'setname'};
-            if ( ! ( $set = $self->require_valid_setname( $setname ) ) )
-            {
-                $self->print( "Skipping invalid set $setname for $asn" );
-                next;
-            }
 
             $set->flush_set_source( $source );
 
@@ -600,22 +618,6 @@ _fetch_all_asn_entry_setnames
 }
 
 sub
-_flush_all_asn_entry_setname
-{
-    my $self = shift;
-
-    my ($setname,$set);
-
-    foreach $setname( $self->_fetch_all_asn_entry_setnames )
-    {
-        $set = $self->require_valid_setname( $setname );
-	# Flush all entries for this set
-        $set->flush_set;
-    }
-    return;
-}
-
-sub
 _add_asn_set_entry_ip_entries
 {
     my $self = shift;
@@ -639,20 +641,20 @@ _regenerate_all_asn_entry_set
 {
     my $self = shift;
 
-    my ($allasn, $flushed, $asn, $set_entries, $set, $ranges, $range, $cidr );
+    my ($allasn, $flushed, $asn, $set_entries, $set, $ranges, $range, $cidr, $source );
 
-    # And now for simplicity we regenerate everything
-    $self->_flush_all_asn_entry_setname;
     $allasn = $self->_select_all_asn; # all known asn as hash keyed by asn
     $flushed = {};
     foreach $asn( keys %$allasn )
     {
-        $set_entries = $self->_set_entries_for_asn( $asn );
+        $set_entries = $self->_sets_of_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
+	$source = __AS_str( $asn );
 
         foreach $set( @$set_entries )
         {
-            $self->_add_asn_set_entry_ip_entries( $asn, $set->{'setname'}, $ranges );
+            $set->flush_set_source( $source );
+            $self->_add_asn_set_entry_ip_entries( $asn, $set, $ranges );
         }
     }
 }
@@ -857,13 +859,13 @@ _remove_asn
     my $self  = shift;
     my $asn   = shift;
 
-    my $set_entries = $self->_set_entries_for_asn( $asn );
+    my $set_entries = $self->_sets_of_set_entries_for_asn( $asn );
     my $ranges = $self->_ranges_for_asn( $asn );
 
-    foreach my $set_entry( @$set_entries )
+    foreach my $set( @$set_entries )
     {
         # removes ip_entries and asn_set_entry entry
-        $self->_unblockasnset( $asn, $set_entry, 1, $ranges );
+        $self->_unblockasnset( $asn, $set, 1, $ranges );
     }
 
     # and finally remove the asn_info
