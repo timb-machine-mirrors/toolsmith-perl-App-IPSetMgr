@@ -11,6 +11,8 @@ use strict;
 
 package App::IPSetMgr::Consumer::base;
 
+$App::IPSetMgr::Consumer::base::VERSION = '1.1';
+
 use App::IPSetMgr::Common::core;
 use base qw(App::IPSetMgr::Common::core);
 
@@ -43,7 +45,13 @@ new
             '_size_4'   => undef,
             '_size_6'   => undef,
 
+            # we are running in live mode.
+            # all operations must be immediate
             'live'      => 0,
+
+            # we are running in test mode
+            # no real ipsets/nfsets/nmh-arenas should be updated
+            'dummy'     => 0,
 
             }
             );

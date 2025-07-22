@@ -25,7 +25,7 @@ use strict;
  
 package App::IPSetMgr::Consumer::NFTables;
 
-$App::IPSetMgr::Consumer::NFTables::VERSION = '1.1';
+$App::IPSetMgr::Consumer::NFTables::VERSION = '1.2';
 
 use App::IPSetMgr::Consumer::base;
 use base qw(App::IPSetMgr::Consumer::base);
@@ -102,11 +102,21 @@ _fhprint
 {
     my $self = shift;
 
-    foreach my $line( @_ )
+    if ($self->dummy)
     {
-	$self->print( $line )
-	    if $self->verbose;
-	$self->_fh->print( $line. "\n" );
+        foreach my $line( @_ )
+        {
+            $self->print( $line );
+        }
+    }
+    else
+    {
+        foreach my $line( @_ )
+        {
+            $self->print( $line )
+                if $self->verbose;
+            $self->_fh->print( $line. "\n" );
+        }
     }
 }
 
@@ -152,7 +162,7 @@ _apply_to_set
 
     my ($v,$l,$ip,$pfx);
 
-    $v = $self->verbose;
+    $v = $self->verbose && ! $self->dummy;
     $pfx = 'add element inet '. $self->table_name. ' '. $setname. ' { ';
 
     foreach $ip( @{$_[0]} )
@@ -162,7 +172,7 @@ _apply_to_set
         $l = $pfx. $ip. ' }';
         $self->print( $l )
             if $v;
-        $self->_fh->print( $l. "\n" )
+        $self->_fhprint( $l. "\n" )
             || $self->fail( "Failed to output $l - $!" );
     }
     return 1;
@@ -172,10 +182,17 @@ sub
 _finish_core
 {
     my $self = shift;
-    if ( $self->_fh )
+    if ($self->dummy)
     {
-        $self->_fh->close;
-        $self->_fh( undef );
+        $self->print( "_finish_core:\n" );
+    }
+    else
+    {
+        if ( $self->_fh )
+        {
+            $self->_fh->close;
+            $self->_fh( undef );
+        }
     }
     return;
 }

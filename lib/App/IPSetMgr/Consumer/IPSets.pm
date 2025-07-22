@@ -29,14 +29,10 @@ use strict;
  
 package App::IPSetMgr::Consumer::IPSets;
 
-$App::IPSetMgr::Consumer::IPSets::VERSION = '1.1';
+$App::IPSetMgr::Consumer::IPSets::VERSION = '1.2';
 
 use App::IPSetMgr::Consumer::base;
 use base qw(App::IPSetMgr::Consumer::base);
-
-#use Data::Dumper;
-#$Data::Dumper::Indent = 1;
-#$Data::Dumper::Sortkeys = 1;
 
 #################################################################
 #################################################################
@@ -119,6 +115,7 @@ _simple_set_cmd
     my $cmd = shift;
     $self->print( "_simple_set_cmd: $cmd\n" )
         if $self->verbose;
+    return if $self->dummy;
     if ($self->debug)
     {
         system( "ipset $cmd");
@@ -183,6 +180,12 @@ _start
 
     $cmd = $bulk ? '|ipset restore' : '|ipset - >/dev/null';
 
+    if ($self->dummy)
+    {
+        $self->print( "_start: _fh handle to run ", $cmd, "\n" );
+        return;
+    }
+
     $self->_fh( new IO::File( $cmd ) ) || $self->fail( "Failed to open $cmd - $!" );
 
     return $self->_fh;
@@ -202,11 +205,21 @@ _apply_to_set
     {
         $ip = $ip->{'ip_orig'}
             if ref($ip);
-        $l = "add $setname $ip -exist";
-        $self->print( $l )
-            if $v;
-        $self->_fh->print( $l. "\n" )
-            || $self->fail( "Failed to output $l - $!" );
+        if ($self->dummy)
+        {
+            if ( $v )
+            {
+                $self->print( "_apply_to_set: add $setname $ip -exist" );
+            }
+        }
+        else
+        {
+            $l = "add $setname $ip -exist";
+            $self->print( $l )
+                if $v;
+            $self->_fh->print( $l. "\n" )
+                || $self->fail( "Failed to output $l - $!" );
+        }
     }
     return 1;
 }
@@ -215,10 +228,17 @@ sub
 _finish_core
 {
     my $self = shift;
-    if ( $self->_fh )
+    if ($self->dummy)
     {
-        $self->_fh->close;
-        $self->_fh( undef );
+        $self->print( "_finish_core:\n" );
+    }
+    else
+    {
+        if ( $self->_fh )
+        {
+            $self->_fh->close;
+            $self->_fh( undef );
+        }
     }
     return;
 }
@@ -363,9 +383,12 @@ live_entry
 {
     my $self = shift;
 
-    # Create a live control handle
-    $self->_start( 0 )
-        if ! $self->_fh;
+    if ( ! $self->dummy )
+    {
+        # Create a live control handle
+        $self->_start( 0 )
+            if ! $self->_fh;
+    }
 
     $self->_apply_to_set( @_ );
 
