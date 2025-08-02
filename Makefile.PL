@@ -31,10 +31,13 @@ WriteMakefile
         'Module::Pluggable'     => 0,
         'Net::CIDR'             => 0,
         'Net::IP'               => 0,
+        'Try::Tiny'             => 0,
         'Time::HiRes'           => 0,
-        'IO::Compress'          => 0,
+
+        'IO::Uncompress::AnyUncompress' => 0,
     },
     TEST_REQUIRES => {
+        #'Test::More'    => 0,
     },
     BUILD_REQUIRES => {
     },

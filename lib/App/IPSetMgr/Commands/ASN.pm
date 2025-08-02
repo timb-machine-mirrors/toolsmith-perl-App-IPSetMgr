@@ -909,8 +909,6 @@ _asnadd
 
     my ($asnblock);
 
-    print STDERR "_asnadd: Entry\n";
-
     $asnblock = $self->_fetch_asn_set_entry_for_set( $asninfo->{'asn'}, $setinfo->setname );
 
     if ($asnblock)
@@ -982,9 +980,11 @@ _asnsetentry
     foreach $asn( @_ )
     {
         # verify asn
-        $asninfo = $self->_fetch_asn( $asn );
-        $self->fail( "No asn $asn found\n" )
-            if !$asninfo;
+        if ( ! ( $asninfo = $self->_fetch_asn( $asn ) ) )
+        {
+            $self->print( "No asn $asn found - skipping\n" )
+            next;
+        }
 
         $self->_show_asn_info( $asninfo );
 
