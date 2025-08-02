@@ -516,10 +516,21 @@ upsert_asn_range
     #        returning *",
     #        undef, $bid, $lower_ip, $upper_ip, $asn );
 
-    $self->asndbh->do( "insert into asn_range(batch_id,lower_ip,upper_ip,asn) values(?,?,?,?)
-            on conflict( lower_ip, upper_ip ) do update set batch_id = excluded.batch_id, asn = excluded.asn",
-            undef, $bid, $lower_ip, $upper_ip, $asn );
+    #$self->asndbh->do( "insert into asn_range(batch_id,lower_ip,upper_ip,asn) values(?,?,?,?)
+    #        on conflict( lower_ip, upper_ip ) do update set batch_id = excluded.batch_id, asn = excluded.asn",
+    #        undef, $bid, $lower_ip, $upper_ip, $asn );
+    #$self->db_warn;
+
+    $rv = $self->asndbh->do( "insert into asn_range(batch_id,lower_ip,upper_ip,asn) values(?,?,?,?) on conflict do nothing",
+                            undef, $bid, $lower_ip, $upper_ip, $asn );
     $self->db_warn;
+    if ( ! $rv )
+    {
+        # No rows inserted, do an update
+        $rv = $self->asndbh->do( "update asn_range set batch_id = ?, asn = ? where lower_ip = ? and upper_ip = ?",
+                                undef, $bid, $asn, $lower_ip, $upper_ip );
+        $self->db_warn;
+    }
 
     return 1;
 }
@@ -561,13 +572,13 @@ _sets_of_set_entries_for_asn
 
     foreach $set_entry( @$set_entries )
     {
-	$setname = $set_entry->{'setname'};
-	if ( ! ( $set = $self->require_valid_setname( $setname ) ) )
-	{
-	    $self->print( "Skipping invalid set $setname for $asn" );
-	    next;
-	}
-	push @sets, $set;
+        $setname = $set_entry->{'setname'};
+        if ( ! ( $set = $self->require_valid_setname( $setname ) ) )
+        {
+            $self->print( "Skipping invalid set $setname for $asn" );
+            next;
+        }
+        push @sets, $set;
     }
     return wantarray ? @sets : \@sets;
 }
@@ -630,8 +641,8 @@ _add_asn_set_entry_ip_entries
     # add all the set entries for these ranges
     foreach my $range( @$ranges )
     {
-	$set->add_ip_entries( '', $source,
-		 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
+        $set->add_ip_entries( '', $source,
+                 Net::CIDR::range2cidr( $range->{'lower_ip'}. '-'. $range->{'upper_ip'} ) );
     }
     return;
 }
@@ -649,7 +660,7 @@ _regenerate_all_asn_entry_set
     {
         $set_entries = $self->_sets_of_set_entries_for_asn( $asn );
         $ranges = $self->_ranges_for_asn( $asn );
-	$source = __AS_str( $asn );
+        $source = __AS_str( $asn );
 
         foreach $set( @$set_entries )
         {
