@@ -96,6 +96,12 @@ _new_handle
             if -e $local;
     }
 
+    if ($self->dummy)
+    {
+        $self->print( "NMH::_new_handle: from $local to $peer\n" );
+        return 0;
+    }
+
     my $sock = IO::Socket->new(
         Domain => IO::Socket::AF_UNIX,
         Type => SOCK_DGRAM,

@@ -780,7 +780,7 @@ _asnfileload
     $self->_known( $self->_select_all_asn );; # all known asn as hash keyed by asn
 
     $self->load( @_ );
-    
+
     # and update the bid with the row count
     $self->_update_bid( $self->_bid, $self->_loadcnt );
 
@@ -993,7 +993,7 @@ _asnsetentry
         # verify asn
         if ( ! ( $asninfo = $self->_fetch_asn( $asn ) ) )
         {
-            $self->print( "No asn $asn found - skipping\n" )
+            $self->print( "No asn $asn found - skipping\n" );
             next;
         }
 
