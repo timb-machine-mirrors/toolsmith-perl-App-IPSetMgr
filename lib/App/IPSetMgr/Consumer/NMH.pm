@@ -76,7 +76,7 @@ _new_handle
     $lbase = "ipsetmgr.nmhd.". $self->setname. '.'. $$;
 
     # Abstract sockets are represented in system calls
-    # with a leading \0 which is somewhat tricky in 
+    # with a leading \0 which is somewhat tricky in
     # a command line param (or db sourced param)
     # we adopt the same convention as nmhd and use a
     # leading @ to indicate abstract
