@@ -9,7 +9,7 @@
 
 use strict;
 
-our $VERSION = '1.4.1';
+our $VERSION = '1.5.0';
 
 use App::IPSetMgr::Core;
 App::IPSetMgr::Core::__main();

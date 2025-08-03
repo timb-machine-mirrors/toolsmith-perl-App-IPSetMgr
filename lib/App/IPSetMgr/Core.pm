@@ -613,6 +613,7 @@ preflight_check
             else
             {
                 $self->_init_dir( dirname($self->database), 'database' );
+                $gotdir = ( -d $dir );
             }
             $self->fail( "Directory for database ($dir) does not exist\n" )
                 if ! $gotdir;

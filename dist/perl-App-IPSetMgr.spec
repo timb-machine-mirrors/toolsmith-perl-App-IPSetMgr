@@ -1,5 +1,5 @@
 Name:           perl-App-IPSetMgr
-Version:        1.4.1
+Version:        1.5.0
 Release:        1%{?dist}
 Summary:        Tool for managing IP/CIDR sets
 
@@ -75,6 +75,11 @@ make test
 %{_mandir}/man1/*.1*
 
 %changelog
+* Fri Jul 17 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.5.0-1
+- Add dummy mode for consumers
+- Add new NMH consumer
+- Make ASN absence a warning
+
 * Fri Jul 17 2025 Bernard Quatermass <toolsmith@quatermass.co.uk>> - 1.4.1-1
 - Get correct test to determine displayable filename on bulkloads
 
